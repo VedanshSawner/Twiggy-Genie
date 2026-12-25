@@ -1,19 +1,206 @@
+:root {
+  --bg-canvas: #090b10;
+  --bg-surface: #121621;
+  --bg-elevated: #191f2e;
+  --bg-hover: #21293c;
+  --border-subtle: #242c3f;
+  --border-strong: #36415c;
+
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8b98b0;
+
+  --accent-primary: #ea580c;
+  --accent-primary-hover: #f97316;
+  --accent-warm: #f59e0b;
+  --accent-soft: rgba(234, 88, 12, 0.14);
+
+  --success: #10b981;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --danger: #f43f5e;
+  --danger-soft: rgba(244, 63, 94, 0.14);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
 * {
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: #0b0f19;
-  color: #f1f5f9;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 button {
+  font: inherit;
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease, transform 80ms ease;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 input,
 select {
   font: inherit;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+input:focus,
+select:focus {
+  border-color: var(--accent-primary-hover);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.18);
+}
+
+input::placeholder {
+  color: var(--text-muted);
+}
+
+.tg-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 390px;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.tg-chat-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  border-right: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.tg-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px;
+  overflow-y: auto;
+  background: #0d1018;
+}
+
+@media (max-width: 920px) {
+  .tg-shell {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  .tg-chat-pane {
+    height: 75vh;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}
+
+.tg-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 16px;
+}
+
+.tg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.tg-badge-accent {
+  background: var(--accent-soft);
+  border-color: rgba(249, 115, 22, 0.35);
+  color: #fdba74;
+}
+
+.tg-badge-success {
+  background: var(--success-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.tg-badge-danger {
+  background: var(--danger-soft);
+  border-color: rgba(244, 63, 94, 0.35);
+  color: #fda4af;
+}
+
+.tg-btn-primary {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
+.tg-btn-primary:hover:not(:disabled) {
+  background: var(--accent-primary-hover);
+}
+
+.tg-btn-secondary {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+}
+
+.tg-btn-secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.tg-btn-confirm {
+  background: #059669;
+  color: #ffffff;
+  border: 1px solid rgba(110, 231, 183, 0.3);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
+.tg-btn-confirm:hover:not(:disabled) {
+  background: #10b981;
+}
+
+.tg-chip {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 7px 13px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.tg-chip:hover {
+  background: var(--bg-elevated);
+  border-color: var(--accent-primary-hover);
+  color: var(--text-primary);
 }

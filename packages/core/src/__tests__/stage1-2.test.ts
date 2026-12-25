@@ -10,6 +10,7 @@ import {
   createEvalUserAndToken,
   DomainError,
   getMenu,
+  getUserOrderPreferences,
   haversineKm,
   orders,
   placeOrder,
@@ -320,5 +321,39 @@ describe("Stage 1 & 2: Core Schema, Seed, Auth, Safety & Commerce", () => {
       expect(r.isOpen).toBe(true);
       expect(r.estimatedMinEtaMinutes).toBeLessThanOrEqual(60);
     }
+  });
+
+  it("getUserOrderPreferences summarizes non-cancelled past orders and isolates users", async () => {
+    const u1 = await createEvalUserAndToken(conn.db, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 1000,
+    });
+    const u2 = await createEvalUserAndToken(conn.db, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 1000,
+    });
+
+    // Place 2 orders for u1 (one kept, one cancelled)
+    await addToCart(conn.db, u1.userId, { dishId: "D0001", quantity: 2 });
+    const p1 = await previewOrder(conn.db, u1.userId);
+    await placeOrder(conn.db, u1.userId, { confirmationId: p1.confirmationId });
+
+    await addToCart(conn.db, u1.userId, { dishId: "D0005", quantity: 1 });
+    const p2 = await previewOrder(conn.db, u1.userId);
+    const o2 = await placeOrder(conn.db, u1.userId, { confirmationId: p2.confirmationId });
+    await cancelOrder(conn.db, u1.userId, o2.orderId);
+
+    const prefs1 = await getUserOrderPreferences(conn.db, u1.userId);
+    expect(prefs1.recentOrders).toHaveLength(1);
+    expect(prefs1.topRestaurants[0]?.restaurantId).toBe("R001");
+    expect(prefs1.topDishes[0]?.dishId).toBe("D0001");
+    expect(prefs1.topDishes[0]?.totalQuantity).toBe(2);
+
+    const prefs2 = await getUserOrderPreferences(conn.db, u2.userId);
+    expect(prefs2.recentOrders).toHaveLength(0);
   });
 });

@@ -15,6 +15,7 @@ import {
   DomainError,
   getMenu,
   getProfile,
+  getUserOrderPreferences,
   listOrders,
   loginUser,
   placeOrder,
@@ -164,6 +165,15 @@ export function createApp(db: AppDb): express.Express {
     try {
       const token = await createApiTokenForUser(db, req.user!.userId, "web-mcp");
       res.json({ token });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get("/api/me/preferences", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const preferences = await getUserOrderPreferences(db, req.user!.userId);
+      res.json({ preferences });
     } catch (err) {
       next(err);
     }

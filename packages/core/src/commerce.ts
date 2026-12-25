@@ -1138,3 +1138,126 @@ export async function listOrders(db: AppDb, userId: string, stepSeconds?: number
   }
   return results;
 }
+
+export interface UserOrderPreferences {
+  recentOrders: Array<{
+    orderId: string;
+    restaurantId: string;
+    restaurantName: string;
+    placedAt: string;
+    items: Array<{ dishId: string; dishName: string; quantity: number }>;
+  }>;
+  topRestaurants: Array<{
+    restaurantId: string;
+    restaurantName: string;
+    orderCount: number;
+  }>;
+  topDishes: Array<{
+    dishId: string;
+    dishName: string;
+    restaurantId: string;
+    restaurantName: string;
+    totalQuantity: number;
+  }>;
+}
+
+/**
+ * Summarizes a user's non-cancelled past orders for preference memory ("your usual?").
+ */
+export async function getUserOrderPreferences(
+  db: AppDb,
+  userId: string
+): Promise<UserOrderPreferences> {
+  const orderRows = await db
+    .select({
+      orderId: orders.id,
+      restaurantId: orders.restaurantId,
+      restaurantName: restaurants.name,
+      status: orders.status,
+      placedAt: orders.placedAt,
+    })
+    .from(orders)
+    .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
+    .where(eq(orders.userId, userId))
+    .orderBy(desc(orders.placedAt))
+    .limit(30);
+
+  const activeRows = orderRows.filter((o) => o.status !== "CANCELLED");
+  if (activeRows.length === 0) {
+    return { recentOrders: [], topRestaurants: [], topDishes: [] };
+  }
+
+  const orderIds = activeRows.map((o) => o.orderId);
+  const itemRows = await db
+    .select()
+    .from(orderItems)
+    .where(inArray(orderItems.orderId, orderIds));
+
+  const itemsByOrder = new Map<
+    string,
+    Array<{ dishId: string; dishName: string; quantity: number }>
+  >();
+  for (const item of itemRows) {
+    const list = itemsByOrder.get(item.orderId) ?? [];
+    list.push({
+      dishId: item.dishId,
+      dishName: item.dishName,
+      quantity: item.quantity,
+    });
+    itemsByOrder.set(item.orderId, list);
+  }
+
+  const restCounts = new Map<
+    string,
+    { restaurantId: string; restaurantName: string; orderCount: number }
+  >();
+  const dishCounts = new Map<
+    string,
+    {
+      dishId: string;
+      dishName: string;
+      restaurantId: string;
+      restaurantName: string;
+      totalQuantity: number;
+    }
+  >();
+
+  for (const ord of activeRows) {
+    const rEntry = restCounts.get(ord.restaurantId) ?? {
+      restaurantId: ord.restaurantId,
+      restaurantName: ord.restaurantName,
+      orderCount: 0,
+    };
+    rEntry.orderCount += 1;
+    restCounts.set(ord.restaurantId, rEntry);
+
+    for (const item of itemsByOrder.get(ord.orderId) ?? []) {
+      const key = `${ord.restaurantId}:${item.dishId}`;
+      const dEntry = dishCounts.get(key) ?? {
+        dishId: item.dishId,
+        dishName: item.dishName,
+        restaurantId: ord.restaurantId,
+        restaurantName: ord.restaurantName,
+        totalQuantity: 0,
+      };
+      dEntry.totalQuantity += item.quantity;
+      dishCounts.set(key, dEntry);
+    }
+  }
+
+  return {
+    recentOrders: activeRows.slice(0, 3).map((o) => ({
+      orderId: o.orderId,
+      restaurantId: o.restaurantId,
+      restaurantName: o.restaurantName,
+      placedAt: o.placedAt.toISOString(),
+      items: itemsByOrder.get(o.orderId) ?? [],
+    })),
+    topRestaurants: [...restCounts.values()]
+      .sort((a, b) => b.orderCount - a.orderCount)
+      .slice(0, 3),
+    topDishes: [...dishCounts.values()]
+      .sort((a, b) => b.totalQuantity - a.totalQuantity)
+      .slice(0, 5),
+  };
+}

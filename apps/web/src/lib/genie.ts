@@ -415,11 +415,34 @@ export function buildGatedToolset(
   return wrapped;
 }
 
+export interface OrderPreferencesSummary {
+  recentOrders: Array<{
+    orderId: string;
+    restaurantId: string;
+    restaurantName: string;
+    placedAt: string;
+    items: Array<{ dishId: string; dishName: string; quantity: number }>;
+  }>;
+  topRestaurants: Array<{
+    restaurantId: string;
+    restaurantName: string;
+    orderCount: number;
+  }>;
+  topDishes: Array<{
+    dishId: string;
+    dishName: string;
+    restaurantId: string;
+    restaurantName: string;
+    totalQuantity: number;
+  }>;
+}
+
 export function buildGenieSystemPrompt(
   constraints: SessionConstraints,
-  gate: OrderingGateState
+  gate: OrderingGateState,
+  orderPreferences?: OrderPreferencesSummary | null
 ): string {
-  return [
+  const lines = [
     "You are Genie, a helpful food-ordering assistant for Twiggy across 6 Indian cities.",
     "RULES:",
     "1. Use ONLY the provided MCP tools for all restaurant, menu, cart, order, and tracking actions.",
@@ -430,7 +453,21 @@ export function buildGenieSystemPrompt(
     "6. If preview_order shows requiresReconfirmation=true (total > ₹2,000), explicitly tell the user the exact total and ask for a second confirmation.",
     `Active session constraints (enforced by host code): diet=${constraints.diet ?? "profile default"}, excluded_allergens=${JSON.stringify(constraints.excludedAllergens)}, max_total_rupees=${constraints.maxTotalRupees ?? "none"}, max_eta_minutes=${constraints.maxEtaMinutes ?? "none"}.`,
     `Ordering gate status: canPlaceOrder=${gate.canPlaceOrder}${gate.reason ? ` (${gate.reason})` : ""}.`,
-  ].join("\n");
+  ];
+
+  if (orderPreferences && orderPreferences.recentOrders.length > 0) {
+    const topRestText = orderPreferences.topRestaurants
+      .map((r) => `${r.restaurantName} (${r.restaurantId}, ${r.orderCount}x)`)
+      .join(", ");
+    const topDishText = orderPreferences.topDishes
+      .map((d) => `${d.dishName} (${d.dishId} at ${d.restaurantName}, ${d.totalQuantity}x)`)
+      .join(", ");
+    lines.push(
+      `Past order preference memory (for personalized suggestions like "your usual?"; still verify via MCP tools and current diet/allergen rules): favourite_restaurants=[${topRestText}]; favourite_dishes=[${topDishText}].`
+    );
+  }
+
+  return lines.join("\n");
 }
 
 export async function connectUserMcp(apiUrl: string, token: string) {
@@ -450,6 +487,7 @@ export async function runGenieStream(params: {
   token: string;
   apiUrl: string;
   profileDiet?: Diet;
+  orderPreferences?: OrderPreferencesSummary | null;
   model?: LanguageModel;
 }) {
   const userTexts = params.messages
@@ -472,7 +510,7 @@ export async function runGenieStream(params: {
 
   const result = streamText({
     model: params.model ?? resolveModelFromEnv(),
-    system: buildGenieSystemPrompt(constraints, gate),
+    system: buildGenieSystemPrompt(constraints, gate, params.orderPreferences),
     messages: modelMessages,
     tools,
     stopWhen: stepCountIs(8),

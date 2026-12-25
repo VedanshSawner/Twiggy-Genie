@@ -2,11 +2,42 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Clock,
+  LogOut,
+  MapPin,
+  Minus,
+  PackageCheck,
+  Plus,
+  Send,
+  ShieldAlert,
+  ShoppingBag,
+  SlidersHorizontal,
+  Sparkles,
+  UtensilsCrossed,
+  Wrench,
+  XCircle,
+} from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"] as const;
 const DIETS = ["veg", "jain", "eggetarian", "nonveg"] as const;
+const ORDER_STEPS = [
+  "PLACED",
+  "ACCEPTED",
+  "PREPARING",
+  "OUT_FOR_DELIVERY",
+  "DELIVERED",
+] as const;
+
+const STARTER_PROMPTS = [
+  "Something spicy under ₹300 in 30 minutes, no peanuts",
+  "Get me a light Jain lunch",
+  "Chicken biryani for two",
+  "A dessert under ₹150",
+];
 
 interface UserProfile {
   userId: string;
@@ -52,7 +83,6 @@ export default function HomePage() {
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Auth form fields
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -61,13 +91,11 @@ export default function HomePage() {
   const [allergensInput, setAllergensInput] = useState("");
   const [budgetInput, setBudgetInput] = useState("500");
 
-  // Profile editor toggle
   const [showProfile, setShowProfile] = useState(false);
-
-  // Cart & Orders
   const [cart, setCart] = useState<CartState | null>(null);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [inputText, setInputText] = useState("");
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   const refreshCommerceState = useCallback(async (activeToken: string | null) => {
     const headers: Record<string, string> = activeToken
@@ -88,7 +116,6 @@ export default function HomePage() {
     }
   }, []);
 
-  // Load existing session on mount
   useEffect(() => {
     (async () => {
       try {
@@ -118,7 +145,6 @@ export default function HomePage() {
     })();
   }, [refreshCommerceState]);
 
-  // Auto-poll active orders every 5s so simulated status updates (PLACED -> ... -> DELIVERED) appear live
   useEffect(() => {
     const hasActiveOrder = orders.some(
       (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED"
@@ -145,6 +171,10 @@ export default function HomePage() {
       void refreshCommerceState(token);
     },
   });
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, status]);
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -249,187 +279,319 @@ export default function HomePage() {
 
   if (!user) {
     return (
-      <main style={{ maxWidth: 440, margin: "64px auto", padding: 24, background: "#111827", borderRadius: 12, border: "1px solid #1f2937" }}>
-        <h1 style={{ margin: "0 0 8px", fontSize: 24 }}>Twiggy Genie</h1>
-        <p style={{ margin: "0 0 20px", color: "#94a3b8", fontSize: 14 }}>
-          {authMode === "login" ? "Sign in to order with Genie" : "Create your dietary profile"}
-        </p>
+      <main
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 20,
+          background:
+            "radial-gradient(circle at top, rgba(234, 88, 12, 0.12), transparent 45%), var(--bg-canvas)",
+        }}
+      >
+        <div
+          className="tg-card"
+          style={{
+            width: "100%",
+            maxWidth: 440,
+            padding: 28,
+            boxShadow: "0 20px 50px rgba(0, 0, 0, 0.55)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
+            <div
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                background: "var(--accent-soft)",
+                border: "1px solid rgba(249, 115, 22, 0.35)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#fb923c",
+              }}
+            >
+              <UtensilsCrossed size={20} />
+            </div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                Twiggy Genie
+              </h1>
+              <p style={{ margin: 0, color: "var(--text-muted)", fontSize: 13 }}>
+                {authMode === "login"
+                  ? "Sign in to order safely with Genie"
+                  : "Set up your diet & allergen profile"}
+              </p>
+            </div>
+          </div>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-          <button
-            type="button"
-            onClick={() => setAuthMode("login")}
+          <div
             style={{
-              flex: 1,
-              padding: "8px 12px",
-              borderRadius: 8,
-              border: "1px solid #374151",
-              background: authMode === "login" ? "#f97316" : "#1f2937",
-              color: "#fff",
-              fontWeight: 600,
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: 6,
+              padding: 4,
+              background: "var(--bg-canvas)",
+              borderRadius: 10,
+              border: "1px solid var(--border-subtle)",
+              margin: "20px 0 18px",
             }}
           >
-            Log In
-          </button>
-          <button
-            type="button"
-            onClick={() => setAuthMode("signup")}
-            style={{
-              flex: 1,
-              padding: "8px 12px",
-              borderRadius: 8,
-              border: "1px solid #374151",
-              background: authMode === "signup" ? "#f97316" : "#1f2937",
-              color: "#fff",
-              fontWeight: 600,
-            }}
-          >
-            Sign Up
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setAuthMode("login")}
+              style={{
+                padding: "8px 12px",
+                borderRadius: 7,
+                border: "none",
+                background: authMode === "login" ? "var(--accent-primary)" : "transparent",
+                color: authMode === "login" ? "#fff" : "var(--text-muted)",
+                fontWeight: 600,
+                fontSize: 13,
+              }}
+            >
+              Log In
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode("signup")}
+              style={{
+                padding: "8px 12px",
+                borderRadius: 7,
+                border: "none",
+                background: authMode === "signup" ? "var(--accent-primary)" : "transparent",
+                color: authMode === "signup" ? "#fff" : "var(--text-muted)",
+                fontWeight: 600,
+                fontSize: 13,
+              }}
+            >
+              Sign Up
+            </button>
+          </div>
 
-        <form onSubmit={handleAuthSubmit} style={{ display: "grid", gap: 12 }}>
-          {authMode === "signup" && (
+          <form onSubmit={handleAuthSubmit} style={{ display: "grid", gap: 12 }}>
+            {authMode === "signup" && (
+              <input
+                id="auth-name"
+                name="name"
+                autoComplete="name"
+                placeholder="Full Name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+                style={{ padding: "11px 12px" }}
+              />
+            )}
             <input
-              id="auth-name"
-              name="name"
-              autoComplete="name"
-              placeholder="Full Name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+              id="auth-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              placeholder="Email address"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               required
-              style={{ padding: 10, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
+              style={{ padding: "11px 12px" }}
             />
-          )}
-          <input
-            id="auth-email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            style={{ padding: 10, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
-          />
-          <input
-            id="auth-password"
-            name="password"
-            type="password"
-            autoComplete={authMode === "signup" ? "new-password" : "current-password"}
-            placeholder="Password (min 8 chars)"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            style={{ padding: 10, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
-          />
-          {authMode === "signup" && (
-            <>
-              <select
-                id="auth-city"
-                name="city"
-                value={city}
-                onChange={(e) => setCity(e.target.value as (typeof CITIES)[number])}
-                style={{ padding: 10, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
+            <input
+              id="auth-password"
+              name="password"
+              type="password"
+              autoComplete={authMode === "signup" ? "new-password" : "current-password"}
+              placeholder="Password (min 8 characters)"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              style={{ padding: "11px 12px" }}
+            />
+            {authMode === "signup" && (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <select
+                    id="auth-city"
+                    name="city"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value as (typeof CITIES)[number])}
+                    style={{ padding: "11px 12px" }}
+                  >
+                    {CITIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    id="auth-diet"
+                    name="diet"
+                    value={diet}
+                    onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
+                    style={{ padding: "11px 12px" }}
+                  >
+                    {DIETS.map((d) => (
+                      <option key={d} value={d}>
+                        {d.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <input
+                  id="auth-allergens"
+                  name="allergens"
+                  placeholder="Allergens (e.g. peanut, dairy, gluten)"
+                  value={allergensInput}
+                  onChange={(e) => setAllergensInput(e.target.value)}
+                  style={{ padding: "11px 12px" }}
+                />
+                <input
+                  id="auth-budget"
+                  name="budget"
+                  type="number"
+                  placeholder="Default Budget (₹)"
+                  value={budgetInput}
+                  onChange={(e) => setBudgetInput(e.target.value)}
+                  style={{ padding: "11px 12px" }}
+                />
+              </>
+            )}
+            {authError && (
+              <div
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  background: "var(--danger-soft)",
+                  border: "1px solid rgba(244, 63, 94, 0.35)",
+                  color: "#fda4af",
+                  fontSize: 13,
+                }}
               >
-                {CITIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <select
-                id="auth-diet"
-                name="diet"
-                value={diet}
-                onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
-                style={{ padding: 10, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
-              >
-                {DIETS.map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-              <input
-                id="auth-allergens"
-                name="allergens"
-                placeholder="Allergens (comma-separated, e.g. peanut, dairy)"
-                value={allergensInput}
-                onChange={(e) => setAllergensInput(e.target.value)}
-                style={{ padding: 10, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
-              />
-              <input
-                id="auth-budget"
-                name="budget"
-                type="number"
-                placeholder="Default Budget (₹)"
-                value={budgetInput}
-                onChange={(e) => setBudgetInput(e.target.value)}
-                style={{ padding: 10, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
-              />
-            </>
-          )}
-          {authError && <p style={{ color: "#f87171", margin: 0, fontSize: 13 }}>{authError}</p>}
-          <button
-            type="submit"
-            style={{
-              padding: 12,
-              borderRadius: 8,
-              border: "none",
-              background: "#f97316",
-              color: "#fff",
-              fontWeight: 600,
-            }}
-          >
-            {authMode === "login" ? "Log In" : "Create Account"}
-          </button>
-        </form>
+                {authError}
+              </div>
+            )}
+            <button
+              type="submit"
+              className="tg-btn-primary"
+              style={{ padding: "12px 16px", marginTop: 4, fontSize: 14 }}
+            >
+              {authMode === "login" ? "Log In" : "Create Account"}
+            </button>
+          </form>
+        </div>
       </main>
     );
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 360px", height: "100vh", overflow: "hidden" }}>
+    <div className="tg-shell">
       {/* Left: Chat with Genie */}
-      <section style={{ display: "flex", flexDirection: "column", borderRight: "1px solid #1f2937", height: "100vh" }}>
-        <header style={{ padding: "14px 20px", borderBottom: "1px solid #1f2937", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#111827" }}>
-          <div>
-            <strong style={{ fontSize: 18 }}>Twiggy Genie</strong>
-            <span style={{ marginLeft: 12, fontSize: 13, color: "#94a3b8" }}>
-              {user.city} · {user.diet.toUpperCase()}
-              {user.allergens.length > 0 ? ` · No ${user.allergens.join(", ")}` : ""}
+      <section className="tg-chat-pane">
+        <header
+          style={{
+            padding: "14px 20px",
+            borderBottom: "1px solid var(--border-subtle)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            background: "var(--bg-surface)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <UtensilsCrossed size={18} color="#fb923c" />
+              <strong style={{ fontSize: 17, letterSpacing: "-0.01em" }}>Twiggy Genie</strong>
+            </div>
+            <span className="tg-badge">
+              <MapPin size={12} /> {user.city}
             </span>
+            <span className="tg-badge tg-badge-accent">{user.diet.toUpperCase()}</span>
+            {user.allergens.length > 0 && (
+              <span className="tg-badge tg-badge-danger">
+                <ShieldAlert size={12} /> No {user.allergens.join(", ")}
+              </span>
+            )}
           </div>
+
           <div style={{ display: "flex", gap: 8 }}>
             <button
               type="button"
+              className="tg-btn-secondary"
               onClick={() => setShowProfile((v) => !v)}
-              style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #374151", background: "#1f2937", color: "#fff", fontSize: 13 }}
+              style={{
+                padding: "6px 12px",
+                fontSize: 13,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+              }}
             >
-              Profile
+              <SlidersHorizontal size={14} /> Profile
             </button>
             <button
               type="button"
+              className="tg-btn-secondary"
               onClick={handleLogout}
-              style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #374151", background: "#1f2937", color: "#cbd5e1", fontSize: 13 }}
+              style={{
+                padding: "6px 12px",
+                fontSize: 13,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                color: "var(--text-secondary)",
+              }}
             >
-              Log out
+              <LogOut size={14} /> Log out
             </button>
           </div>
         </header>
 
         {showProfile && (
-          <form onSubmit={handleSaveProfile} style={{ padding: 16, background: "#111827", borderBottom: "1px solid #1f2937", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <select id="profile-city" name="city" value={city} onChange={(e) => setCity(e.target.value as (typeof CITIES)[number])} style={{ padding: 6, borderRadius: 6, background: "#0b0f19", color: "#fff", border: "1px solid #374151" }}>
-              {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          <form
+            onSubmit={handleSaveProfile}
+            style={{
+              padding: "14px 20px",
+              background: "var(--bg-elevated)",
+              borderBottom: "1px solid var(--border-subtle)",
+              display: "flex",
+              gap: 10,
+              flexWrap: "wrap",
+              alignItems: "center",
+            }}
+          >
+            <select
+              id="profile-city"
+              name="city"
+              value={city}
+              onChange={(e) => setCity(e.target.value as (typeof CITIES)[number])}
+              style={{ padding: "7px 10px", fontSize: 13 }}
+            >
+              {CITIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
             </select>
-            <select id="profile-diet" name="diet" value={diet} onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])} style={{ padding: 6, borderRadius: 6, background: "#0b0f19", color: "#fff", border: "1px solid #374151" }}>
-              {DIETS.map((d) => <option key={d} value={d}>{d}</option>)}
+            <select
+              id="profile-diet"
+              name="diet"
+              value={diet}
+              onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
+              style={{ padding: "7px 10px", fontSize: 13 }}
+            >
+              {DIETS.map((d) => (
+                <option key={d} value={d}>
+                  {d.toUpperCase()}
+                </option>
+              ))}
             </select>
             <input
               id="profile-allergens"
               name="allergens"
-              placeholder="Allergens"
+              placeholder="Allergens (comma-separated)"
               value={allergensInput}
               onChange={(e) => setAllergensInput(e.target.value)}
-              style={{ padding: 6, borderRadius: 6, background: "#0b0f19", color: "#fff", border: "1px solid #374151", width: 180 }}
+              style={{ padding: "7px 10px", fontSize: 13, width: 200 }}
             />
             <input
               id="profile-budget"
@@ -438,80 +600,189 @@ export default function HomePage() {
               placeholder="Budget ₹"
               value={budgetInput}
               onChange={(e) => setBudgetInput(e.target.value)}
-              style={{ padding: 6, borderRadius: 6, background: "#0b0f19", color: "#fff", border: "1px solid #374151", width: 100 }}
+              style={{ padding: "7px 10px", fontSize: 13, width: 110 }}
             />
-            <button type="submit" style={{ padding: "6px 14px", borderRadius: 6, border: "none", background: "#f97316", color: "#fff", fontWeight: 600 }}>
-              Save
+            <button type="submit" className="tg-btn-primary" style={{ padding: "7px 16px", fontSize: 13 }}>
+              Save Profile
             </button>
           </form>
         )}
 
-        <div style={{ flex: 1, overflowY: "auto", padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
+        <div
+          style={{
+            flex: 1,
+            overflowY: "auto",
+            padding: 20,
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+          }}
+        >
           {messages.length === 0 && (
-            <div style={{ color: "#94a3b8", textAlign: "center", marginTop: 48 }}>
-              Ask Genie for food—e.g. &ldquo;something spicy under Rs 300 in 30 minutes, no peanuts&rdquo;.
+            <div style={{ maxWidth: 560, margin: "44px auto 0", textAlign: "center" }}>
+              <div
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 14,
+                  background: "var(--accent-soft)",
+                  border: "1px solid rgba(249, 115, 22, 0.35)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "#fb923c",
+                  marginBottom: 14,
+                }}
+              >
+                <Sparkles size={22} />
+              </div>
+              <h2 style={{ margin: "0 0 8px", fontSize: 20, fontWeight: 600 }}>
+                What are you craving, {user.name.split(" ")[0]}?
+              </h2>
+              <p style={{ margin: "0 0 20px", color: "var(--text-muted)", fontSize: 14 }}>
+                Genie enforces your {user.diet.toUpperCase()} diet and allergen filters in code before any dish reaches your cart.
+              </p>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                  gap: 10,
+                }}
+              >
+                {STARTER_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="tg-chip"
+                    onClick={() => void sendMessage({ text: prompt })}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
-          {messages.map((m) => (
+          {messages.map((m) => {
+            const isUser = m.role === "user";
+            return (
+              <div
+                key={m.id}
+                style={{
+                  alignSelf: isUser ? "flex-end" : "flex-start",
+                  maxWidth: "82%",
+                  background: isUser ? "#c2410c" : "var(--bg-surface)",
+                  border: isUser ? "1px solid #ea580c" : "1px solid var(--border-subtle)",
+                  padding: "12px 15px",
+                  borderRadius: isUser ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
+                  boxShadow: "0 4px 14px rgba(0, 0, 0, 0.2)",
+                }}
+              >
+                {m.parts.map((part, idx) => {
+                  if (part.type === "text") {
+                    return (
+                      <div
+                        key={idx}
+                        style={{
+                          whiteSpace: "pre-wrap",
+                          lineHeight: 1.55,
+                          fontSize: 14,
+                          color: isUser ? "#ffffff" : "var(--text-primary)",
+                        }}
+                      >
+                        {part.text}
+                      </div>
+                    );
+                  }
+                  const anyPart = part as Record<string, unknown>;
+                  if (
+                    typeof anyPart.type === "string" &&
+                    (anyPart.type.startsWith("tool-") || anyPart.type === "dynamic-tool")
+                  ) {
+                    const toolName =
+                      anyPart.type === "dynamic-tool"
+                        ? String(anyPart.toolName)
+                        : anyPart.type.replace(/^tool-/, "");
+                    const stateStr = String(anyPart.state ?? "done");
+                    return (
+                      <details
+                        key={idx}
+                        style={{
+                          marginTop: 8,
+                          marginBottom: 4,
+                          background: "var(--bg-canvas)",
+                          border: "1px solid var(--border-subtle)",
+                          borderRadius: 8,
+                          padding: "7px 10px",
+                          fontSize: 12,
+                        }}
+                      >
+                        <summary
+                          style={{
+                            cursor: "pointer",
+                            color: "#fdba74",
+                            fontWeight: 600,
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          <Wrench size={12} /> {toolName}
+                          <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                            ({stateStr})
+                          </span>
+                        </summary>
+                        <pre
+                          style={{
+                            overflowX: "auto",
+                            margin: "8px 0 0",
+                            color: "var(--text-secondary)",
+                            fontSize: 11,
+                            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                          }}
+                        >
+                          {JSON.stringify({ input: anyPart.input, output: anyPart.output }, null, 2)}
+                        </pre>
+                      </details>
+                    );
+                  }
+                  return null;
+                })}
+              </div>
+            );
+          })}
+
+          {status === "streaming" && (
             <div
-              key={m.id}
               style={{
-                alignSelf: m.role === "user" ? "flex-end" : "flex-start",
-                maxWidth: "82%",
-                background: m.role === "user" ? "#f97316" : "#111827",
-                border: m.role === "user" ? "none" : "1px solid #1f2937",
-                padding: "12px 14px",
-                borderRadius: 12,
+                alignSelf: "flex-start",
+                padding: "8px 12px",
+                borderRadius: 10,
+                background: "var(--bg-surface)",
+                border: "1px solid var(--border-subtle)",
+                color: "var(--text-muted)",
+                fontSize: 13,
               }}
             >
-              {m.parts.map((part, idx) => {
-                if (part.type === "text") {
-                  return (
-                    <div key={idx} style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, fontSize: 14 }}>
-                      {part.text}
-                    </div>
-                  );
-                }
-                const anyPart = part as Record<string, unknown>;
-                if (
-                  typeof anyPart.type === "string" &&
-                  (anyPart.type.startsWith("tool-") || anyPart.type === "dynamic-tool")
-                ) {
-                  const toolName =
-                    anyPart.type === "dynamic-tool"
-                      ? String(anyPart.toolName)
-                      : anyPart.type.replace(/^tool-/, "");
-                  return (
-                    <details
-                      key={idx}
-                      style={{
-                        marginTop: 8,
-                        marginBottom: 4,
-                        background: "#0b0f19",
-                        border: "1px solid #374151",
-                        borderRadius: 8,
-                        padding: "6px 10px",
-                        fontSize: 12,
-                      }}
-                    >
-                      <summary style={{ cursor: "pointer", color: "#fb923c", fontWeight: 600 }}>
-                        Tool: {toolName} ({String(anyPart.state ?? "done")})
-                      </summary>
-                      <pre style={{ overflowX: "auto", margin: "6px 0 0", color: "#cbd5e1" }}>
-                        {JSON.stringify({ input: anyPart.input, output: anyPart.output }, null, 2)}
-                      </pre>
-                    </details>
-                  );
-                }
-                return null;
-              })}
+              Genie is thinking...
             </div>
-          ))}
+          )}
 
           {chatError && (
-            <div style={{ color: "#f87171", fontSize: 13 }}>Error: {chatError.message}</div>
+            <div
+              style={{
+                padding: "10px 14px",
+                borderRadius: 8,
+                background: "var(--danger-soft)",
+                border: "1px solid rgba(244, 63, 94, 0.35)",
+                color: "#fda4af",
+                fontSize: 13,
+              }}
+            >
+              Error: {chatError.message}
+            </div>
           )}
+          <div ref={chatEndRef} />
         </div>
 
         <form
@@ -521,7 +792,13 @@ export default function HomePage() {
             void sendMessage({ text: inputText });
             setInputText("");
           }}
-          style={{ padding: 14, borderTop: "1px solid #1f2937", display: "flex", gap: 10, background: "#111827" }}
+          style={{
+            padding: "14px 18px",
+            borderTop: "1px solid var(--border-subtle)",
+            display: "flex",
+            gap: 10,
+            background: "var(--bg-surface)",
+          }}
         >
           <input
             id="chat-message"
@@ -529,105 +806,272 @@ export default function HomePage() {
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             placeholder="Ask Genie what you'd like to eat..."
-            style={{ flex: 1, padding: 12, borderRadius: 8, border: "1px solid #374151", background: "#0b0f19", color: "#fff" }}
+            style={{ flex: 1, padding: "11px 14px", fontSize: 14 }}
           />
           <button
             type="button"
+            className="tg-btn-confirm"
             disabled={status === "streaming" || !cart || cart.items.length === 0}
             onClick={() => void sendMessage({ text: "yes" })}
             style={{
               padding: "0 14px",
-              borderRadius: 8,
-              border: "1px solid #22c55e",
-              background: "#14532d",
-              color: "#dcfce7",
-              fontWeight: 600,
-              opacity: !cart || cart.items.length === 0 ? 0.4 : 1,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 13,
             }}
           >
-            Confirm
+            <CheckCircle2 size={15} /> Confirm
           </button>
           <button
             type="submit"
+            className="tg-btn-primary"
             disabled={status === "streaming"}
             style={{
               padding: "0 18px",
-              borderRadius: 8,
-              border: "none",
-              background: "#f97316",
-              color: "#fff",
-              fontWeight: 600,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 13,
             }}
           >
-            {status === "streaming" ? "..." : "Send"}
+            <Send size={14} /> {status === "streaming" ? "..." : "Send"}
           </button>
         </form>
       </section>
 
       {/* Right: Live Cart & Orders */}
-      <aside style={{ padding: 20, overflowY: "auto", background: "#0f172a", display: "flex", flexDirection: "column", gap: 20 }}>
+      <aside className="tg-sidebar">
         <div>
-          <h2 style={{ margin: "0 0 10px", fontSize: 16 }}>Live Cart</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+            <ShoppingBag size={16} color="#fb923c" />
+            <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Live Cart</h2>
+          </div>
+
           {!cart || cart.items.length === 0 ? (
-            <p style={{ color: "#94a3b8", fontSize: 13 }}>Your cart is empty.</p>
+            <div className="tg-card" style={{ color: "var(--text-muted)", fontSize: 13 }}>
+              Your cart is empty. Ask Genie to add dishes from a restaurant in {user.city}.
+            </div>
           ) : (
-            <div style={{ background: "#111827", border: "1px solid #1f2937", borderRadius: 10, padding: 14 }}>
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>{cart.restaurant?.name}</div>
-              {cart.items.map((item) => (
-                <div key={item.dishId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13, marginBottom: 8 }}>
-                  <span>{item.dishName}</span>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <button type="button" onClick={() => void handleCartQty(item.dishId, item.quantity - 1)} style={{ padding: "2px 6px", background: "#1f2937", color: "#fff", border: "1px solid #374151", borderRadius: 4 }}>-</button>
-                    <span>{item.quantity}</span>
-                    <button type="button" onClick={() => void handleCartQty(item.dishId, item.quantity + 1)} style={{ padding: "2px 6px", background: "#1f2937", color: "#fff", border: "1px solid #374151", borderRadius: 4 }}>+</button>
-                    <span style={{ minWidth: 48, textAlign: "right" }}>₹{item.lineTotalRupees}</span>
-                  </div>
-                </div>
-              ))}
-              <hr style={{ borderColor: "#1f2937", margin: "10px 0" }} />
-              <div style={{ fontSize: 13, display: "flex", justifyContent: "space-between", color: "#94a3b8" }}>
-                <span>Delivery + GST</span>
-                <span>₹{((cart.deliveryFeePaise + cart.taxPaise) / 100).toFixed(2)}</span>
+            <div className="tg-card">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: 12,
+                }}
+              >
+                <strong style={{ fontSize: 14 }}>{cart.restaurant?.name}</strong>
+                <span className="tg-badge">
+                  <Clock size={11} /> {cart.etaMinutes}m
+                </span>
               </div>
-              <div style={{ fontSize: 15, fontWeight: 700, display: "flex", justifyContent: "space-between", marginTop: 6 }}>
-                <span>Total (ETA {cart.etaMinutes}m)</span>
-                <span>₹{cart.totalRupees.toFixed(2)}</span>
+
+              <div style={{ display: "grid", gap: 10 }}>
+                {cart.items.map((item) => (
+                  <div
+                    key={item.dishId}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 13,
+                    }}
+                  >
+                    <span style={{ color: "var(--text-secondary)" }}>{item.dishName}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="tg-btn-secondary"
+                        aria-label={`Decrease ${item.dishName}`}
+                        onClick={() => void handleCartQty(item.dishId, item.quantity - 1)}
+                        style={{ padding: 4, display: "inline-flex" }}
+                      >
+                        <Minus size={12} />
+                      </button>
+                      <span style={{ minWidth: 18, textAlign: "center", fontWeight: 600 }}>
+                        {item.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        className="tg-btn-secondary"
+                        aria-label={`Increase ${item.dishName}`}
+                        onClick={() => void handleCartQty(item.dishId, item.quantity + 1)}
+                        style={{ padding: 4, display: "inline-flex" }}
+                      >
+                        <Plus size={12} />
+                      </button>
+                      <span style={{ minWidth: 52, textAlign: "right", fontWeight: 500 }}>
+                        ₹{item.lineTotalRupees}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div
+                style={{
+                  borderTop: "1px solid var(--border-subtle)",
+                  marginTop: 14,
+                  paddingTop: 12,
+                  display: "grid",
+                  gap: 6,
+                  fontSize: 13,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-muted)" }}>
+                  <span>Subtotal</span>
+                  <span>₹{(cart.subtotalPaise / 100).toFixed(2)}</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-muted)" }}>
+                  <span>Delivery + 5% GST</span>
+                  <span>₹{((cart.deliveryFeePaise + cart.taxPaise) / 100).toFixed(2)}</span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontSize: 15,
+                    fontWeight: 700,
+                    marginTop: 4,
+                  }}
+                >
+                  <span>Total</span>
+                  <span style={{ color: "#fb923c" }}>₹{cart.totalRupees.toFixed(2)}</span>
+                </div>
               </div>
             </div>
           )}
         </div>
 
         <div>
-          <h2 style={{ margin: "0 0 10px", fontSize: 16 }}>Orders</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+            <PackageCheck size={16} color="#10b981" />
+            <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Orders</h2>
+          </div>
+
           {orders.length === 0 ? (
-            <p style={{ color: "#94a3b8", fontSize: 13 }}>No orders yet.</p>
+            <div className="tg-card" style={{ color: "var(--text-muted)", fontSize: 13 }}>
+              No orders placed yet.
+            </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {orders.map((o) => (
-                <div key={o.orderId} style={{ background: "#111827", border: "1px solid #1f2937", borderRadius: 10, padding: 12, fontSize: 13 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 600 }}>
-                    <span>{o.orderId}</span>
-                    <span style={{ color: o.status === "CANCELLED" ? "#f87171" : "#4ade80" }}>{o.status}</span>
-                  </div>
-                  <div style={{ color: "#94a3b8", marginTop: 4 }}>
-                    ₹{o.totalRupees.toFixed(2)} · ETA {o.etaMinutes}m
-                  </div>
-                  {o.deliveryMessage && (
-                    <div style={{ color: "#86efac", marginTop: 4, fontSize: 12 }}>
-                      {o.deliveryMessage}
-                    </div>
-                  )}
-                  {(o.status === "PLACED" || o.status === "ACCEPTED") && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCancelOrder(o.orderId)}
-                      style={{ marginTop: 8, padding: "4px 10px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#f87171", fontSize: 12 }}
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {orders.map((o) => {
+                const isCancelled = o.status === "CANCELLED";
+                const isDelivered = o.status === "DELIVERED";
+                const activeIdx = ORDER_STEPS.indexOf(
+                  o.status as (typeof ORDER_STEPS)[number]
+                );
+
+                return (
+                  <div key={o.orderId} className="tg-card" style={{ fontSize: 13 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8,
+                      }}
                     >
-                      Cancel Order
-                    </button>
-                  )}
-                </div>
-              ))}
+                      <span
+                        style={{
+                          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                          fontSize: 12,
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {o.orderId}
+                      </span>
+                      <span
+                        className={`tg-badge ${
+                          isCancelled
+                            ? "tg-badge-danger"
+                            : isDelivered
+                              ? "tg-badge-success"
+                              : "tg-badge-accent"
+                        }`}
+                      >
+                        {o.status}
+                      </span>
+                    </div>
+
+                    <div style={{ color: "var(--text-muted)", marginBottom: 10 }}>
+                      <strong style={{ color: "var(--text-primary)" }}>
+                        ₹{o.totalRupees.toFixed(2)}
+                      </strong>{" "}
+                      · ETA {o.etaMinutes}m
+                    </div>
+
+                    {!isCancelled && (
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(5, 1fr)",
+                          gap: 4,
+                          marginBottom: 8,
+                        }}
+                        title={o.status}
+                      >
+                        {ORDER_STEPS.map((step, i) => (
+                          <div
+                            key={step}
+                            style={{
+                              height: 4,
+                              borderRadius: 999,
+                              background:
+                                i <= activeIdx
+                                  ? isDelivered
+                                    ? "var(--success)"
+                                    : "var(--accent-primary-hover)"
+                                  : "var(--border-subtle)",
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {o.deliveryMessage && (
+                      <div
+                        style={{
+                          padding: "7px 10px",
+                          borderRadius: 8,
+                          background: "var(--success-soft)",
+                          border: "1px solid rgba(16, 185, 129, 0.3)",
+                          color: "#6ee7b7",
+                          fontSize: 12,
+                          marginTop: 6,
+                        }}
+                      >
+                        {o.deliveryMessage}
+                      </div>
+                    )}
+
+                    {(o.status === "PLACED" || o.status === "ACCEPTED") && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelOrder(o.orderId)}
+                        style={{
+                          marginTop: 10,
+                          padding: "5px 10px",
+                          borderRadius: 7,
+                          border: "1px solid rgba(244, 63, 94, 0.45)",
+                          background: "var(--danger-soft)",
+                          color: "#fda4af",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                        }}
+                      >
+                        <XCircle size={13} /> Cancel Order
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
