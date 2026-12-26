@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
   addToCart,
+  adjustCartItemQuantity,
   cancelOrder,
   checkDishAllowed,
   clearCart,
@@ -355,5 +356,29 @@ describe("Stage 1 & 2: Core Schema, Seed, Auth, Safety & Commerce", () => {
 
     const prefs2 = await getUserOrderPreferences(conn.db, u2.userId);
     expect(prefs2.recentOrders).toHaveLength(0);
+  });
+
+  it("adjustCartItemQuantity atomically increments and decrements under parallel calls", async () => {
+    const u = await createEvalUserAndToken(conn.db, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 1000,
+    });
+
+    await addToCart(conn.db, u.userId, { dishId: "D0001", quantity: 1 });
+    await Promise.all([
+      adjustCartItemQuantity(conn.db, u.userId, "D0001", 1),
+      adjustCartItemQuantity(conn.db, u.userId, "D0001", 1),
+      adjustCartItemQuantity(conn.db, u.userId, "D0001", 1),
+    ]);
+
+    const afterInc = await viewCart(conn.db, u.userId);
+    expect(afterInc.items[0]?.quantity).toBe(4);
+
+    await adjustCartItemQuantity(conn.db, u.userId, "D0001", -4);
+    const afterZero = await viewCart(conn.db, u.userId);
+    expect(afterZero.items).toHaveLength(0);
+    expect(afterZero.restaurant).toBeNull();
   });
 });

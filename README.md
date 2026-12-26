@@ -99,16 +99,19 @@ Claude Desktop stdio configs can bridge to the remote Streamable HTTP server usi
 
 ## Eval Results (`pnpm eval`)
 
-- **Live LLM eval** (`pnpm exec tsx --env-file=.env scripts/eval.ts`, clean in-memory PGlite DB, all 40 intents, real `/api/eval/token` + `/mcp` server):
+- **Live LLM eval (After rate-limit-aware retry fix)** (`pnpm exec tsx --env-file=.env scripts/eval.ts`, clean in-memory PGlite DB, all 40 intents, real `/api/eval/token` + `/mcp` server):
   - `mode`: `live-llm`
   - `modelId`: `gemini-3.5-flash-lite`
   - `totalIntents`: `40`
-  - `passedCount`: `24` (`taskSuccessRate`: `0.60`)
+  - `passedCount`: `40` (`taskSuccessRate`: `1.00`)
   - `constraintViolations`: `0`
-  - `avgToolCalls`: `2.77`
-  - `p50LatencyMs`: `10401` ms (`10.4s`), `p95LatencyMs`: `36540` ms (`36.5s`)
-  - `totalCostUsd`: `$0.052892` (dated price table `2026-12-21`)
-  - **Failure analysis**: All 16 failures were Google AI Studio Free Tier `429` rate-limit errors (`limit: 15` requests/minute) exhausting the 3-attempt exponential backoff (`2s + 4s + 8s = 14s`, shorter than the 60s quota window). Every non-rate-limited intent (`24/24`) passed with `0` constraint violations.
+  - `avgToolCalls`: `3.15`
+  - `p50LatencyMs`: `13023` ms (`13.0s`), `p95LatencyMs`: `63351` ms (`63.4s`, includes 429 quota-window waits)
+  - `totalCostUsd`: `$0.06047` (dated price table `2026-12-21`)
+- **Before vs. After Failure Fix**:
+  - **Before**: `24/40` passed (`0` constraint violations). All 16 failures were Google AI Studio Free Tier `429` rate-limit errors (`15 RPM`) exhausting our 3-attempt exponential backoff (`2s + 4s + 8s = 14s`, shorter than the 60s quota window).
+  - **Fix**: Updated `withRateLimitRetry` in [eval.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/scripts/eval.ts) to parse `"Please retry in Xs"` from the `429` error and wait for the quota window reset (`maxRetries = 5`).
+  - **After**: **`40/40`** passed (`100%`), `0` constraint violations.
 
 - **Offline harness verification** (`pnpm eval -- --mock-agent`, 40 intents):
   - `passedCount`: `40/40`, `constraintViolations`: `0`, `p50LatencyMs`: `142`, `p95LatencyMs`: `327`.

@@ -510,6 +510,68 @@ export async function addToCart(
   return viewCart(db, userId);
 }
 
+export async function adjustCartItemQuantity(
+  db: AppDb,
+  userId: string,
+  dishId: string,
+  delta: number
+) {
+  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 50) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "Delta must be a non-zero integer between -50 and 50.",
+      400
+    );
+  }
+
+  await db.transaction(async (tx) => {
+    const cartRows = await tx
+      .select()
+      .from(carts)
+      .where(eq(carts.userId, userId))
+      .limit(1);
+    const cart = cartRows[0];
+    if (!cart) {
+      throw new DomainError("NOT_FOUND", `Dish "${dishId}" is not in your cart.`, 404);
+    }
+
+    const updated = await tx
+      .update(cartItems)
+      .set({
+        quantity: sql`${cartItems.quantity} + ${delta}`,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dishId)))
+      .returning({ id: cartItems.id, quantity: cartItems.quantity });
+
+    const row = updated[0];
+    if (!row) {
+      throw new DomainError("NOT_FOUND", `Dish "${dishId}" is not in your cart.`, 404);
+    }
+
+    if (row.quantity > 50) {
+      throw new DomainError("VALIDATION_ERROR", "Total quantity for a dish cannot exceed 50.", 400);
+    }
+
+    if (row.quantity <= 0) {
+      await tx.delete(cartItems).where(eq(cartItems.id, row.id));
+      const remaining = await tx
+        .select({ id: cartItems.id })
+        .from(cartItems)
+        .where(eq(cartItems.cartId, cart.id))
+        .limit(1);
+      if (!remaining[0]) {
+        await tx
+          .update(carts)
+          .set({ restaurantId: null, updatedAt: new Date() })
+          .where(eq(carts.id, cart.id));
+      }
+    }
+  });
+
+  return viewCart(db, userId);
+}
+
 export async function updateCartItemQuantity(
   db: AppDb,
   userId: string,

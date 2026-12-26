@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import {
   addToCart,
+  adjustCartItemQuantity,
   authenticateBearerToken,
   cancelOrder,
   clearCart,
@@ -245,12 +246,11 @@ export function createApp(db: AppDb): express.Express {
 
   app.patch("/api/cart/items/:dishId", requireAuth, async (req: AuthedRequest, res, next) => {
     try {
-      const cart = await updateCartItemQuantity(
-        db,
-        req.user!.userId,
-        String(req.params.dishId),
-        Number(req.body.quantity)
-      );
+      const dishId = String(req.params.dishId);
+      const cart =
+        req.body.delta !== undefined
+          ? await adjustCartItemQuantity(db, req.user!.userId, dishId, Number(req.body.delta))
+          : await updateCartItemQuantity(db, req.user!.userId, dishId, Number(req.body.quantity));
       res.json(cart);
     } catch (err) {
       next(err);

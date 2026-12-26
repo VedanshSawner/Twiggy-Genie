@@ -5,6 +5,7 @@ import { DefaultChatTransport } from "ai";
 import {
   CheckCircle2,
   Clock,
+  History,
   LogOut,
   MapPin,
   Minus,
@@ -13,8 +14,9 @@ import {
   Send,
   ShieldAlert,
   ShoppingBag,
-  SlidersHorizontal,
   Sparkles,
+  Trash2,
+  UserCog,
   UtensilsCrossed,
   Wrench,
   XCircle,
@@ -38,6 +40,8 @@ const STARTER_PROMPTS = [
   "Chicken biryani for two",
   "A dessert under ₹150",
 ];
+
+type SidebarTab = "cart" | "history" | "profile";
 
 interface UserProfile {
   userId: string;
@@ -77,6 +81,16 @@ interface OrderSummary {
   placedAt: string;
 }
 
+interface OrderPreferences {
+  topRestaurants: Array<{ restaurantId: string; restaurantName: string; orderCount: number }>;
+  topDishes: Array<{
+    dishId: string;
+    dishName: string;
+    restaurantName: string;
+    totalQuantity: number;
+  }>;
+}
+
 export default function HomePage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -90,26 +104,46 @@ export default function HomePage() {
   const [diet, setDiet] = useState<(typeof DIETS)[number]>("veg");
   const [allergensInput, setAllergensInput] = useState("");
   const [budgetInput, setBudgetInput] = useState("500");
+  const [addressInput, setAddressInput] = useState("");
 
-  const [showProfile, setShowProfile] = useState(false);
+  const [activeTab, setActiveTab] = useState<SidebarTab>("cart");
+  const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
   const [cart, setCart] = useState<CartState | null>(null);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
+  const [preferences, setPreferences] = useState<OrderPreferences | null>(null);
   const [inputText, setInputText] = useState("");
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const tokenRef = useRef<string | null>(null);
+  const dietRef = useRef<UserProfile["diet"] | undefined>(undefined);
+  tokenRef.current = token;
+  dietRef.current = user?.diet;
+
+  const syncProfileForm = useCallback((u: UserProfile) => {
+    setCity(u.city);
+    setDiet(u.diet);
+    setAllergensInput(u.allergens.join(", "));
+    setBudgetInput(u.defaultBudgetPaise ? String(u.defaultBudgetPaise / 100) : "");
+    setAddressInput(u.addressLabel);
+  }, []);
 
   const refreshCommerceState = useCallback(async (activeToken: string | null) => {
     const headers: Record<string, string> = activeToken
       ? { Authorization: `Bearer ${activeToken}` }
       : {};
     try {
-      const [cRes, oRes] = await Promise.all([
+      const [cRes, oRes, pRes] = await Promise.all([
         fetch(`${API_URL}/api/cart`, { credentials: "include", headers }),
         fetch(`${API_URL}/api/orders`, { credentials: "include", headers }),
+        fetch(`${API_URL}/api/me/preferences`, { credentials: "include", headers }),
       ]);
       if (cRes.ok) setCart((await cRes.json()) as CartState);
       if (oRes.ok) {
         const data = (await oRes.json()) as { orders: OrderSummary[] };
         setOrders(data.orders);
+      }
+      if (pRes.ok) {
+        const data = (await pRes.json()) as { preferences: OrderPreferences };
+        setPreferences(data.preferences);
       }
     } catch {
       // ignore transient network errors
@@ -123,12 +157,7 @@ export default function HomePage() {
         if (res.ok) {
           const data = (await res.json()) as { user: UserProfile };
           setUser(data.user);
-          setCity(data.user.city);
-          setDiet(data.user.diet);
-          setAllergensInput(data.user.allergens.join(", "));
-          setBudgetInput(
-            data.user.defaultBudgetPaise ? String(data.user.defaultBudgetPaise / 100) : ""
-          );
+          syncProfileForm(data.user);
           const tokRes = await fetch(`${API_URL}/api/me/token`, {
             method: "POST",
             credentials: "include",
@@ -143,7 +172,7 @@ export default function HomePage() {
         // not logged in
       }
     })();
-  }, [refreshCommerceState]);
+  }, [refreshCommerceState, syncProfileForm]);
 
   useEffect(() => {
     const hasActiveOrder = orders.some(
@@ -160,9 +189,9 @@ export default function HomePage() {
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        body: () => ({ token, profileDiet: user?.diet }),
+        body: () => ({ token: tokenRef.current, profileDiet: dietRef.current }),
       }),
-    [token, user?.diet]
+    []
   );
 
   const { messages, sendMessage, status, error: chatError } = useChat({
@@ -209,17 +238,13 @@ export default function HomePage() {
     }
     setUser(data.user);
     setToken(data.token);
-    setCity(data.user.city);
-    setDiet(data.user.diet);
-    setAllergensInput((data.user.allergens || []).join(", "));
-    setBudgetInput(
-      data.user.defaultBudgetPaise ? String(data.user.defaultBudgetPaise / 100) : ""
-    );
+    syncProfileForm(data.user);
     await refreshCommerceState(data.token);
   }
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
+    setProfileSavedMsg(null);
     const res = await fetch(`${API_URL}/api/me`, {
       method: "PATCH",
       headers: {
@@ -230,6 +255,7 @@ export default function HomePage() {
       body: JSON.stringify({
         city,
         diet,
+        addressLabel: addressInput.trim() || undefined,
         allergens: allergensInput
           .split(",")
           .map((s) => s.trim())
@@ -240,7 +266,9 @@ export default function HomePage() {
     if (res.ok) {
       const data = (await res.json()) as { user: UserProfile };
       setUser(data.user);
-      setShowProfile(false);
+      syncProfileForm(data.user);
+      setProfileSavedMsg("Profile updated");
+      setTimeout(() => setProfileSavedMsg(null), 2500);
     }
   }
 
@@ -253,9 +281,10 @@ export default function HomePage() {
     setToken(null);
     setCart(null);
     setOrders([]);
+    setPreferences(null);
   }
 
-  async function handleCartQty(dishId: string, quantity: number) {
+  async function handleCartDelta(dishId: string, delta: number) {
     await fetch(`${API_URL}/api/cart/items/${dishId}`, {
       method: "PATCH",
       headers: {
@@ -263,7 +292,16 @@ export default function HomePage() {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       credentials: "include",
-      body: JSON.stringify({ quantity }),
+      body: JSON.stringify({ delta }),
+    });
+    await refreshCommerceState(token);
+  }
+
+  async function handleClearCart() {
+    await fetch(`${API_URL}/api/cart`, {
+      method: "DELETE",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: "include",
     });
     await refreshCommerceState(token);
   }
@@ -482,6 +520,9 @@ export default function HomePage() {
     );
   }
 
+  const cartItemCount = cart?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
+  const isGenerating = status === "streaming" || status === "submitted";
+
   return (
     <div className="tg-shell">
       {/* Left: Chat with Genie */}
@@ -497,7 +538,7 @@ export default function HomePage() {
             background: "var(--bg-surface)",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <UtensilsCrossed size={18} color="#fb923c" />
               <strong style={{ fontSize: 17, letterSpacing: "-0.01em" }}>Twiggy Genie</strong>
@@ -517,7 +558,7 @@ export default function HomePage() {
             <button
               type="button"
               className="tg-btn-secondary"
-              onClick={() => setShowProfile((v) => !v)}
+              onClick={() => setActiveTab("profile")}
               style={{
                 padding: "6px 12px",
                 fontSize: 13,
@@ -526,7 +567,7 @@ export default function HomePage() {
                 gap: 6,
               }}
             >
-              <SlidersHorizontal size={14} /> Profile
+              <UserCog size={14} /> Profile
             </button>
             <button
               type="button"
@@ -545,68 +586,6 @@ export default function HomePage() {
             </button>
           </div>
         </header>
-
-        {showProfile && (
-          <form
-            onSubmit={handleSaveProfile}
-            style={{
-              padding: "14px 20px",
-              background: "var(--bg-elevated)",
-              borderBottom: "1px solid var(--border-subtle)",
-              display: "flex",
-              gap: 10,
-              flexWrap: "wrap",
-              alignItems: "center",
-            }}
-          >
-            <select
-              id="profile-city"
-              name="city"
-              value={city}
-              onChange={(e) => setCity(e.target.value as (typeof CITIES)[number])}
-              style={{ padding: "7px 10px", fontSize: 13 }}
-            >
-              {CITIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <select
-              id="profile-diet"
-              name="diet"
-              value={diet}
-              onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
-              style={{ padding: "7px 10px", fontSize: 13 }}
-            >
-              {DIETS.map((d) => (
-                <option key={d} value={d}>
-                  {d.toUpperCase()}
-                </option>
-              ))}
-            </select>
-            <input
-              id="profile-allergens"
-              name="allergens"
-              placeholder="Allergens (comma-separated)"
-              value={allergensInput}
-              onChange={(e) => setAllergensInput(e.target.value)}
-              style={{ padding: "7px 10px", fontSize: 13, width: 200 }}
-            />
-            <input
-              id="profile-budget"
-              name="budget"
-              type="number"
-              placeholder="Budget ₹"
-              value={budgetInput}
-              onChange={(e) => setBudgetInput(e.target.value)}
-              style={{ padding: "7px 10px", fontSize: 13, width: 110 }}
-            />
-            <button type="submit" className="tg-btn-primary" style={{ padding: "7px 16px", fontSize: 13 }}>
-              Save Profile
-            </button>
-          </form>
-        )}
 
         <div
           style={{
@@ -654,7 +633,11 @@ export default function HomePage() {
                     key={prompt}
                     type="button"
                     className="tg-chip"
-                    onClick={() => void sendMessage({ text: prompt })}
+                    disabled={isGenerating}
+                    onClick={() => {
+                      if (isGenerating) return;
+                      void sendMessage({ text: prompt });
+                    }}
                   >
                     {prompt}
                   </button>
@@ -748,11 +731,20 @@ export default function HomePage() {
                   }
                   return null;
                 })}
+                {!isUser &&
+                  !isGenerating &&
+                  !m.parts.some(
+                    (p) => p.type === "text" && p.text.trim().length > 0
+                  ) && (
+                    <div style={{ marginTop: 8, fontSize: 13, color: "var(--text-muted)" }}>
+                      Genie completed the tool checks above without a text summary. Try asking a more specific follow-up.
+                    </div>
+                  )}
               </div>
             );
           })}
 
-          {status === "streaming" && (
+          {isGenerating && (
             <div
               style={{
                 alignSelf: "flex-start",
@@ -788,7 +780,7 @@ export default function HomePage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!inputText.trim() || status === "streaming") return;
+            if (!inputText.trim() || isGenerating) return;
             void sendMessage({ text: inputText });
             setInputText("");
           }}
@@ -805,14 +797,21 @@ export default function HomePage() {
             name="message"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            placeholder="Ask Genie what you'd like to eat..."
+            placeholder={
+              isGenerating
+                ? "Type your next message (wait for Genie to finish before sending)..."
+                : "Ask Genie what you'd like to eat..."
+            }
             style={{ flex: 1, padding: "11px 14px", fontSize: 14 }}
           />
           <button
             type="button"
             className="tg-btn-confirm"
-            disabled={status === "streaming" || !cart || cart.items.length === 0}
-            onClick={() => void sendMessage({ text: "yes" })}
+            disabled={isGenerating || !cart || cart.items.length === 0}
+            onClick={() => {
+              if (isGenerating) return;
+              void sendMessage({ text: "yes" });
+            }}
             style={{
               padding: "0 14px",
               display: "inline-flex",
@@ -826,7 +825,7 @@ export default function HomePage() {
           <button
             type="submit"
             className="tg-btn-primary"
-            disabled={status === "streaming"}
+            disabled={isGenerating || !inputText.trim()}
             style={{
               padding: "0 18px",
               display: "inline-flex",
@@ -835,246 +834,441 @@ export default function HomePage() {
               fontSize: 13,
             }}
           >
-            <Send size={14} /> {status === "streaming" ? "..." : "Send"}
+            <Send size={14} /> {isGenerating ? "Thinking..." : "Send"}
           </button>
         </form>
       </section>
 
-      {/* Right: Live Cart & Orders */}
+      {/* Right: Dedicated Sections (Current Items / History / Profile) */}
       <aside className="tg-sidebar">
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-            <ShoppingBag size={16} color="#fb923c" />
-            <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Live Cart</h2>
-          </div>
+        <nav className="tg-tab-bar" aria-label="Workspace sections">
+          <button
+            type="button"
+            className={`tg-tab ${activeTab === "cart" ? "tg-tab-active" : ""}`}
+            onClick={() => setActiveTab("cart")}
+          >
+            <ShoppingBag size={14} color={activeTab === "cart" ? "#fb923c" : undefined} />
+            Cart ({cartItemCount})
+          </button>
+          <button
+            type="button"
+            className={`tg-tab ${activeTab === "history" ? "tg-tab-active" : ""}`}
+            onClick={() => setActiveTab("history")}
+          >
+            <History size={14} color={activeTab === "history" ? "#10b981" : undefined} />
+            History ({orders.length})
+          </button>
+          <button
+            type="button"
+            className={`tg-tab ${activeTab === "profile" ? "tg-tab-active" : ""}`}
+            onClick={() => setActiveTab("profile")}
+          >
+            <UserCog size={14} color={activeTab === "profile" ? "#fb923c" : undefined} />
+            Profile
+          </button>
+        </nav>
 
-          {!cart || cart.items.length === 0 ? (
-            <div className="tg-card" style={{ color: "var(--text-muted)", fontSize: 13 }}>
-              Your cart is empty. Ask Genie to add dishes from a restaurant in {user.city}.
+        {/* SECTION 1: CURRENT ITEMS (CART) */}
+        {activeTab === "cart" && (
+          <section aria-label="Current Items">
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ShoppingBag size={16} color="#fb923c" />
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Current Items</h2>
+              </div>
+              {cart && cart.items.length > 0 && (
+                <button
+                  type="button"
+                  className="tg-btn-secondary"
+                  onClick={() => void handleClearCart()}
+                  style={{
+                    padding: "4px 9px",
+                    fontSize: 11,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    color: "#fda4af",
+                  }}
+                >
+                  <Trash2 size={12} /> Clear
+                </button>
+              )}
             </div>
-          ) : (
-            <div className="tg-card">
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginBottom: 12,
-                }}
-              >
-                <strong style={{ fontSize: 14 }}>{cart.restaurant?.name}</strong>
-                <span className="tg-badge">
-                  <Clock size={11} /> {cart.etaMinutes}m
-                </span>
-              </div>
 
-              <div style={{ display: "grid", gap: 10 }}>
-                {cart.items.map((item) => (
-                  <div
-                    key={item.dishId}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                      fontSize: 13,
-                    }}
-                  >
-                    <span style={{ color: "var(--text-secondary)" }}>{item.dishName}</span>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <button
-                        type="button"
-                        className="tg-btn-secondary"
-                        aria-label={`Decrease ${item.dishName}`}
-                        onClick={() => void handleCartQty(item.dishId, item.quantity - 1)}
-                        style={{ padding: 4, display: "inline-flex" }}
-                      >
-                        <Minus size={12} />
-                      </button>
-                      <span style={{ minWidth: 18, textAlign: "center", fontWeight: 600 }}>
-                        {item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        className="tg-btn-secondary"
-                        aria-label={`Increase ${item.dishName}`}
-                        onClick={() => void handleCartQty(item.dishId, item.quantity + 1)}
-                        style={{ padding: 4, display: "inline-flex" }}
-                      >
-                        <Plus size={12} />
-                      </button>
-                      <span style={{ minWidth: 52, textAlign: "right", fontWeight: 500 }}>
-                        ₹{item.lineTotalRupees}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+            {!cart || cart.items.length === 0 ? (
+              <div className="tg-card" style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                Your cart is empty. Ask Genie to add dishes from a restaurant in {user.city}.
               </div>
-
-              <div
-                style={{
-                  borderTop: "1px solid var(--border-subtle)",
-                  marginTop: 14,
-                  paddingTop: 12,
-                  display: "grid",
-                  gap: 6,
-                  fontSize: 13,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-muted)" }}>
-                  <span>Subtotal</span>
-                  <span>₹{(cart.subtotalPaise / 100).toFixed(2)}</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-muted)" }}>
-                  <span>Delivery + 5% GST</span>
-                  <span>₹{((cart.deliveryFeePaise + cart.taxPaise) / 100).toFixed(2)}</span>
-                </div>
+            ) : (
+              <div className="tg-card">
                 <div
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
-                    fontSize: 15,
-                    fontWeight: 700,
-                    marginTop: 4,
+                    alignItems: "center",
+                    marginBottom: 12,
                   }}
                 >
-                  <span>Total</span>
-                  <span style={{ color: "#fb923c" }}>₹{cart.totalRupees.toFixed(2)}</span>
+                  <strong style={{ fontSize: 14 }}>{cart.restaurant?.name}</strong>
+                  <span className="tg-badge">
+                    <Clock size={11} /> {cart.etaMinutes}m
+                  </span>
                 </div>
-              </div>
-            </div>
-          )}
-        </div>
 
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-            <PackageCheck size={16} color="#10b981" />
-            <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Orders</h2>
-          </div>
-
-          {orders.length === 0 ? (
-            <div className="tg-card" style={{ color: "var(--text-muted)", fontSize: 13 }}>
-              No orders placed yet.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {orders.map((o) => {
-                const isCancelled = o.status === "CANCELLED";
-                const isDelivered = o.status === "DELIVERED";
-                const activeIdx = ORDER_STEPS.indexOf(
-                  o.status as (typeof ORDER_STEPS)[number]
-                );
-
-                return (
-                  <div key={o.orderId} className="tg-card" style={{ fontSize: 13 }}>
+                <div style={{ display: "grid", gap: 10 }}>
+                  {cart.items.map((item) => (
                     <div
+                      key={item.dishId}
                       style={{
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
-                        marginBottom: 8,
+                        gap: 8,
+                        fontSize: 13,
                       }}
                     >
-                      <span
-                        style={{
-                          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                          fontSize: 12,
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        {o.orderId}
-                      </span>
-                      <span
-                        className={`tg-badge ${
-                          isCancelled
-                            ? "tg-badge-danger"
-                            : isDelivered
-                              ? "tg-badge-success"
-                              : "tg-badge-accent"
-                        }`}
-                      >
-                        {o.status}
-                      </span>
+                      <span style={{ color: "var(--text-secondary)" }}>{item.dishName}</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="tg-btn-secondary"
+                          aria-label={`Decrease ${item.dishName}`}
+                          onClick={() => void handleCartDelta(item.dishId, -1)}
+                          style={{ padding: 4, display: "inline-flex" }}
+                        >
+                          <Minus size={12} />
+                        </button>
+                        <span style={{ minWidth: 18, textAlign: "center", fontWeight: 600 }}>
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          className="tg-btn-secondary"
+                          aria-label={`Increase ${item.dishName}`}
+                          onClick={() => void handleCartDelta(item.dishId, 1)}
+                          style={{ padding: 4, display: "inline-flex" }}
+                        >
+                          <Plus size={12} />
+                        </button>
+                        <span style={{ minWidth: 52, textAlign: "right", fontWeight: 500 }}>
+                          ₹{item.lineTotalRupees}
+                        </span>
+                      </div>
                     </div>
+                  ))}
+                </div>
 
-                    <div style={{ color: "var(--text-muted)", marginBottom: 10 }}>
-                      <strong style={{ color: "var(--text-primary)" }}>
-                        ₹{o.totalRupees.toFixed(2)}
-                      </strong>{" "}
-                      · ETA {o.etaMinutes}m
-                    </div>
+                <div
+                  style={{
+                    borderTop: "1px solid var(--border-subtle)",
+                    marginTop: 14,
+                    paddingTop: 12,
+                    display: "grid",
+                    gap: 6,
+                    fontSize: 13,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-muted)" }}>
+                    <span>Subtotal</span>
+                    <span>₹{(cart.subtotalPaise / 100).toFixed(2)}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-muted)" }}>
+                    <span>Delivery + 5% GST</span>
+                    <span>₹{((cart.deliveryFeePaise + cart.taxPaise) / 100).toFixed(2)}</span>
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 15,
+                      fontWeight: 700,
+                      marginTop: 4,
+                    }}
+                  >
+                    <span>Total</span>
+                    <span style={{ color: "#fb923c" }}>₹{cart.totalRupees.toFixed(2)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
-                    {!isCancelled && (
+        {/* SECTION 2: ORDER HISTORY & FAVOURITES */}
+        {activeTab === "history" && (
+          <section aria-label="Order History" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {preferences && preferences.topDishes.length > 0 && (
+              <div className="tg-card">
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                  <Sparkles size={14} color="#fb923c" />
+                  <strong style={{ fontSize: 13 }}>Your Usual Favourites</strong>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {preferences.topDishes.slice(0, 3).map((d) => (
+                    <button
+                      key={`${d.restaurantName}-${d.dishId}`}
+                      type="button"
+                      className="tg-chip"
+                      style={{ fontSize: 12, padding: "5px 10px" }}
+                      onClick={() =>
+                        setInputText(`Order my usual: ${d.dishName} from ${d.restaurantName}`)
+                      }
+                    >
+                      {d.dishName} ({d.totalQuantity}x)
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <PackageCheck size={16} color="#10b981" />
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Order History</h2>
+            </div>
+
+            {orders.length === 0 ? (
+              <div className="tg-card" style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                No orders placed yet.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {orders.map((o) => {
+                  const isCancelled = o.status === "CANCELLED";
+                  const isDelivered = o.status === "DELIVERED";
+                  const activeIdx = ORDER_STEPS.indexOf(
+                    o.status as (typeof ORDER_STEPS)[number]
+                  );
+
+                  return (
+                    <div key={o.orderId} className="tg-card" style={{ fontSize: 13 }}>
                       <div
                         style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(5, 1fr)",
-                          gap: 4,
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
                           marginBottom: 8,
                         }}
-                        title={o.status}
                       >
-                        {ORDER_STEPS.map((step, i) => (
-                          <div
-                            key={step}
-                            style={{
-                              height: 4,
-                              borderRadius: 999,
-                              background:
-                                i <= activeIdx
-                                  ? isDelivered
-                                    ? "var(--success)"
-                                    : "var(--accent-primary-hover)"
-                                  : "var(--border-subtle)",
-                            }}
-                          />
-                        ))}
+                        <span
+                          style={{
+                            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                            fontSize: 12,
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {o.orderId}
+                        </span>
+                        <span
+                          className={`tg-badge ${
+                            isCancelled
+                              ? "tg-badge-danger"
+                              : isDelivered
+                                ? "tg-badge-success"
+                                : "tg-badge-accent"
+                          }`}
+                        >
+                          {o.status}
+                        </span>
                       </div>
-                    )}
 
-                    {o.deliveryMessage && (
-                      <div
-                        style={{
-                          padding: "7px 10px",
-                          borderRadius: 8,
-                          background: "var(--success-soft)",
-                          border: "1px solid rgba(16, 185, 129, 0.3)",
-                          color: "#6ee7b7",
-                          fontSize: 12,
-                          marginTop: 6,
-                        }}
-                      >
-                        {o.deliveryMessage}
+                      <div style={{ color: "var(--text-muted)", marginBottom: 10 }}>
+                        <strong style={{ color: "var(--text-primary)" }}>
+                          ₹{o.totalRupees.toFixed(2)}
+                        </strong>{" "}
+                        · ETA {o.etaMinutes}m
                       </div>
-                    )}
 
-                    {(o.status === "PLACED" || o.status === "ACCEPTED") && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCancelOrder(o.orderId)}
-                        style={{
-                          marginTop: 10,
-                          padding: "5px 10px",
-                          borderRadius: 7,
-                          border: "1px solid rgba(244, 63, 94, 0.45)",
-                          background: "var(--danger-soft)",
-                          color: "#fda4af",
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 5,
-                        }}
-                      >
-                        <XCircle size={13} /> Cancel Order
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+                      {!isCancelled && (
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "repeat(5, 1fr)",
+                            gap: 4,
+                            marginBottom: 8,
+                          }}
+                          title={o.status}
+                        >
+                          {ORDER_STEPS.map((step, i) => (
+                            <div
+                              key={step}
+                              style={{
+                                height: 4,
+                                borderRadius: 999,
+                                background:
+                                  i <= activeIdx
+                                    ? isDelivered
+                                      ? "var(--success)"
+                                      : "var(--accent-primary-hover)"
+                                    : "var(--border-subtle)",
+                              }}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {o.deliveryMessage && (
+                        <div
+                          style={{
+                            padding: "7px 10px",
+                            borderRadius: 8,
+                            background: "var(--success-soft)",
+                            border: "1px solid rgba(16, 185, 129, 0.3)",
+                            color: "#6ee7b7",
+                            fontSize: 12,
+                            marginTop: 6,
+                          }}
+                        >
+                          {o.deliveryMessage}
+                        </div>
+                      )}
+
+                      {(o.status === "PLACED" || o.status === "ACCEPTED") && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCancelOrder(o.orderId)}
+                          style={{
+                            marginTop: 10,
+                            padding: "5px 10px",
+                            borderRadius: 7,
+                            border: "1px solid rgba(244, 63, 94, 0.45)",
+                            background: "var(--danger-soft)",
+                            color: "#fda4af",
+                            fontSize: 12,
+                            fontWeight: 600,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                          }}
+                        >
+                          <XCircle size={13} /> Cancel Order
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* SECTION 3: PROFILE UPDATION */}
+        {activeTab === "profile" && (
+          <section aria-label="Profile Settings">
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+              <UserCog size={16} color="#fb923c" />
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Profile & Diet Settings</h2>
             </div>
-          )}
-        </div>
+
+            <form onSubmit={handleSaveProfile} className="tg-card" style={{ display: "grid", gap: 14 }}>
+              <div>
+                <label className="tg-field-label" htmlFor="profile-city">
+                  Delivery City
+                </label>
+                <select
+                  id="profile-city"
+                  name="city"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value as (typeof CITIES)[number])}
+                  style={{ width: "100%", padding: "9px 10px", fontSize: 13 }}
+                >
+                  {CITIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="tg-field-label" htmlFor="profile-address">
+                  Delivery Address
+                </label>
+                <input
+                  id="profile-address"
+                  name="addressLabel"
+                  value={addressInput}
+                  onChange={(e) => setAddressInput(e.target.value)}
+                  placeholder="Delivery address"
+                  style={{ width: "100%", padding: "9px 10px", fontSize: 13 }}
+                />
+              </div>
+
+              <div>
+                <label className="tg-field-label" htmlFor="profile-diet">
+                  Dietary Preference
+                </label>
+                <select
+                  id="profile-diet"
+                  name="diet"
+                  value={diet}
+                  onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
+                  style={{ width: "100%", padding: "9px 10px", fontSize: 13 }}
+                >
+                  {DIETS.map((d) => (
+                    <option key={d} value={d}>
+                      {d.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="tg-field-label" htmlFor="profile-allergens">
+                  Excluded Allergens (comma-separated)
+                </label>
+                <input
+                  id="profile-allergens"
+                  name="allergens"
+                  placeholder="e.g. peanut, dairy, gluten"
+                  value={allergensInput}
+                  onChange={(e) => setAllergensInput(e.target.value)}
+                  style={{ width: "100%", padding: "9px 10px", fontSize: 13 }}
+                />
+              </div>
+
+              <div>
+                <label className="tg-field-label" htmlFor="profile-budget">
+                  Default Budget (₹)
+                </label>
+                <input
+                  id="profile-budget"
+                  name="budget"
+                  type="number"
+                  placeholder="e.g. 500"
+                  value={budgetInput}
+                  onChange={(e) => setBudgetInput(e.target.value)}
+                  style={{ width: "100%", padding: "9px 10px", fontSize: 13 }}
+                />
+              </div>
+
+              {profileSavedMsg && (
+                <div
+                  style={{
+                    padding: "7px 10px",
+                    borderRadius: 8,
+                    background: "var(--success-soft)",
+                    border: "1px solid rgba(16, 185, 129, 0.3)",
+                    color: "#6ee7b7",
+                    fontSize: 12,
+                  }}
+                >
+                  {profileSavedMsg}
+                </div>
+              )}
+
+              <button type="submit" className="tg-btn-primary" style={{ padding: "10px 14px", fontSize: 13 }}>
+                Save Changes
+              </button>
+            </form>
+          </section>
+        )}
       </aside>
     </div>
   );

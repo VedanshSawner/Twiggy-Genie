@@ -48,17 +48,20 @@ function percentile(sorted: number[], p: number): number {
   return sorted[idx]!;
 }
 
-async function withRateLimitRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
+async function withRateLimitRetry<T>(fn: () => Promise<T>, maxRetries = 5): Promise<T> {
   let attempt = 0;
   while (true) {
     try {
       return await fn();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const isRateLimit = msg.includes("429") || msg.toLowerCase().includes("rate limit");
+      const isRateLimit = msg.includes("429") || msg.toLowerCase().includes("rate limit") || msg.toLowerCase().includes("quota");
       if (!isRateLimit || attempt >= maxRetries) throw err;
       attempt++;
-      const backoffMs = 1000 * 2 ** attempt;
+      const retryMatch = msg.match(/Please retry in (\d+(?:\.\d+)?)s/i);
+      const backoffMs = retryMatch?.[1]
+        ? Math.ceil(Number(retryMatch[1]) * 1000) + 1500
+        : 1000 * 2 ** attempt;
       await new Promise((r) => setTimeout(r, backoffMs));
     }
   }

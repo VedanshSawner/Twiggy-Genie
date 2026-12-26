@@ -63,5 +63,10 @@ export async function POST(req: Request) {
     orderPreferences,
   });
 
-  return result.toUIMessageStreamResponse();
+  return result.toUIMessageStreamResponse({
+    onError: (err) => {
+      console.error("Chat stream error:", err);
+      return err instanceof Error ? err.message : String(err);
+    },
+  });
 }
