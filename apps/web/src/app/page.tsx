@@ -50,6 +50,10 @@ interface UserProfile {
   diet: (typeof DIETS)[number];
   allergens: string[];
   defaultBudgetPaise: number | null;
+  birthDate: string | null;
+  totalDelayedMinutes: number;
+  consecutiveDelayedOrders: number;
+  lastBirthdayPerkYear: number | null;
   city: (typeof CITIES)[number];
   addressLabel: string;
 }
@@ -64,6 +68,10 @@ interface CartState {
     lineTotalRupees: number;
   }>;
   subtotalPaise: number;
+  discountPaise?: number;
+  discountType?: string | null;
+  birthdayGift?: { dishId: string; dishName: string; valuePaise: number } | null;
+  promoMessage?: string | null;
   deliveryFeePaise: number;
   taxPaise: number;
   totalPaise: number;
@@ -105,6 +113,7 @@ export default function HomePage() {
   const [allergensInput, setAllergensInput] = useState("");
   const [budgetInput, setBudgetInput] = useState("500");
   const [addressInput, setAddressInput] = useState("");
+  const [birthDateInput, setBirthDateInput] = useState("");
 
   const [activeTab, setActiveTab] = useState<SidebarTab>("cart");
   const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
@@ -124,6 +133,7 @@ export default function HomePage() {
     setAllergensInput(u.allergens.join(", "));
     setBudgetInput(u.defaultBudgetPaise ? String(u.defaultBudgetPaise / 100) : "");
     setAddressInput(u.addressLabel);
+    setBirthDateInput(u.birthDate ?? "");
   }, []);
 
   const refreshCommerceState = useCallback(async (activeToken: string | null) => {
@@ -222,6 +232,7 @@ export default function HomePage() {
               .map((s) => s.trim())
               .filter(Boolean),
             defaultBudgetRupees: budgetInput ? Number(budgetInput) : undefined,
+            birthDate: birthDateInput || undefined,
           }
         : { email, password };
 
@@ -261,6 +272,7 @@ export default function HomePage() {
           .map((s) => s.trim())
           .filter(Boolean),
         defaultBudgetRupees: budgetInput ? Number(budgetInput) : null,
+        ...(user?.birthDate ? {} : { birthDate: birthDateInput || null }),
       }),
     });
     if (res.ok) {
@@ -491,6 +503,19 @@ export default function HomePage() {
                   onChange={(e) => setBudgetInput(e.target.value)}
                   style={{ padding: "11px 12px" }}
                 />
+                <div>
+                  <label className="tg-field-label" htmlFor="auth-birthdate">
+                    Birthday (optional, unlocks birthday dessert/discount)
+                  </label>
+                  <input
+                    id="auth-birthdate"
+                    name="birthDate"
+                    type="date"
+                    value={birthDateInput}
+                    onChange={(e) => setBirthDateInput(e.target.value)}
+                    style={{ width: "100%", padding: "10px 12px" }}
+                  />
+                </div>
               </>
             )}
             {authError && (
@@ -979,6 +1004,36 @@ export default function HomePage() {
                     <span>Subtotal</span>
                     <span>₹{(cart.subtotalPaise / 100).toFixed(2)}</span>
                   </div>
+                  {(cart.discountPaise ?? 0) > 0 && (
+                    <div style={{ display: "flex", justifyContent: "space-between", color: "#6ee7b7" }}>
+                      <span>
+                        {cart.discountType === "BIRTHDAY_PERCENT"
+                          ? "Birthday Discount"
+                          : "Delay Compensation (10%)"}
+                      </span>
+                      <span>-₹{((cart.discountPaise ?? 0) / 100).toFixed(2)}</span>
+                    </div>
+                  )}
+                  {cart.birthdayGift && (
+                    <div style={{ display: "flex", justifyContent: "space-between", color: "#6ee7b7" }}>
+                      <span>Birthday Gift: {cart.birthdayGift.dishName}</span>
+                      <span>FREE</span>
+                    </div>
+                  )}
+                  {cart.promoMessage && (
+                    <div
+                      style={{
+                        padding: "6px 9px",
+                        borderRadius: 6,
+                        background: "var(--success-soft)",
+                        border: "1px solid rgba(16, 185, 129, 0.3)",
+                        color: "#6ee7b7",
+                        fontSize: 11,
+                      }}
+                    >
+                      {cart.promoMessage}
+                    </div>
+                  )}
                   <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-muted)" }}>
                     <span>Delivery + 5% GST</span>
                     <span>₹{((cart.deliveryFeePaise + cart.taxPaise) / 100).toFixed(2)}</span>
@@ -1246,6 +1301,39 @@ export default function HomePage() {
                   onChange={(e) => setBudgetInput(e.target.value)}
                   style={{ width: "100%", padding: "9px 10px", fontSize: 13 }}
                 />
+              </div>
+
+              <div>
+                <label className="tg-field-label" htmlFor="profile-birthdate">
+                  Birthday {user.birthDate ? "(locked once set)" : "(can only be set once)"}
+                </label>
+                <input
+                  id="profile-birthdate"
+                  name="birthDate"
+                  type="date"
+                  value={birthDateInput}
+                  disabled={Boolean(user.birthDate)}
+                  onChange={(e) => setBirthDateInput(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "9px 10px",
+                    fontSize: 13,
+                    opacity: user.birthDate ? 0.65 : 1,
+                  }}
+                />
+              </div>
+
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  background: "var(--bg-canvas)",
+                  border: "1px solid var(--border-subtle)",
+                  fontSize: 12,
+                  color: "var(--text-muted)",
+                }}
+              >
+                Delay streak: <strong style={{ color: "var(--text-primary)" }}>{user.consecutiveDelayedOrders}/3</strong> consecutive delayed orders ({user.totalDelayedMinutes}m total delay)
               </div>
 
               {profileSavedMsg && (

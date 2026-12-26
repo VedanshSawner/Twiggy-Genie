@@ -20,6 +20,7 @@ import {
   orderItems,
   orders,
   previews,
+  profiles,
   restaurants,
   type PreviewItemSnapshot,
 } from "./db/schema.js";
@@ -76,20 +77,129 @@ export function computeEtaMinutes(
   };
 }
 
-export function computeFeesAndTotal(subtotalPaise: number): {
+export const DELAY_STREAK_THRESHOLD = 3;
+export const BIRTHDAY_DISCOUNT_CAP_PAISE = 20000; // ₹200
+
+export function getTodayIstDateParts(now = new Date()): { year: number; monthDay: string } {
+  const formatted = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now); // YYYY-MM-DD
+  return {
+    year: Number(formatted.slice(0, 4)),
+    monthDay: formatted.slice(5, 10),
+  };
+}
+
+export function computeFeesAndTotal(
+  subtotalPaise: number,
+  discountPaise = 0
+): {
   subtotalPaise: number;
+  discountPaise: number;
   deliveryFeePaise: number;
   taxPaise: number;
   totalPaise: number;
 } {
+  const safeDiscount = Math.min(subtotalPaise, Math.max(0, discountPaise));
+  const discountedSubtotal = subtotalPaise - safeDiscount;
   const deliveryFeePaise = subtotalPaise > 0 ? DELIVERY_FEE_PAISE : 0;
-  const taxPaise = Math.round((subtotalPaise * TAX_RATE_BPS) / 10000);
+  const taxPaise = Math.round((discountedSubtotal * TAX_RATE_BPS) / 10000);
   return {
     subtotalPaise,
+    discountPaise: safeDiscount,
     deliveryFeePaise,
     taxPaise,
-    totalPaise: subtotalPaise + deliveryFeePaise + taxPaise,
+    totalPaise: discountedSubtotal + deliveryFeePaise + taxPaise,
   };
+}
+
+const DESSERT_OR_SHAKE_RE =
+  /\b(jamun|rasmalai|gulab|halwa|kulfi|ice\s*cream|brownie|cake|pastry|pudding|custard|mousse|kheer|payasam|shake|milkshake|lassi|falooda|sundae|sweet|dessert|cheesecake|tirami|barfi|ladoo|jalebi)\b/i;
+
+export interface PromotionResult {
+  discountPaise: number;
+  discountType: "DELAY_10" | "BIRTHDAY_PERCENT" | "BIRTHDAY_GIFT" | null;
+  birthdayGift: { dishId: string; dishName: string; valuePaise: number } | null;
+  promoMessage: string | null;
+}
+
+export async function computePromotionsForCart(
+  db: AppDb,
+  profile: UserProfileDTO,
+  restaurantId: string,
+  restaurantCuisine: string,
+  subtotalPaise: number,
+  sessionConstraints?: SessionSafetyConstraints
+): Promise<PromotionResult> {
+  if (subtotalPaise <= 0) {
+    return { discountPaise: 0, discountType: null, birthdayGift: null, promoMessage: null };
+  }
+
+  const { year, monthDay } = getTodayIstDateParts();
+  const isBirthdayToday =
+    Boolean(profile.birthDate) &&
+    profile.birthDate!.slice(5, 10) === monthDay &&
+    profile.lastBirthdayPerkYear !== year;
+
+  if (isBirthdayToday) {
+    const giftCapPaise = subtotalPaise >= 50000 ? 20000 : 15000;
+    const restDishes = await db
+      .select()
+      .from(dishes)
+      .where(eq(dishes.restaurantId, restaurantId));
+
+    const eligibleGifts = restDishes
+      .filter((d) => {
+        if (d.pricePaise > giftCapPaise) return false;
+        const isDessertOrShake =
+          restaurantCuisine.toLowerCase() === "desserts" || DESSERT_OR_SHAKE_RE.test(d.name);
+        if (!isDessertOrShake) return false;
+        return checkDishAllowed(profile, sessionConstraints, d).allowed;
+      })
+      .sort((a, b) => b.pricePaise - a.pricePaise);
+
+    const bestGift = eligibleGifts[0];
+    if (bestGift) {
+      return {
+        discountPaise: 0,
+        discountType: "BIRTHDAY_GIFT",
+        birthdayGift: {
+          dishId: bestGift.id,
+          dishName: bestGift.name,
+          valuePaise: bestGift.pricePaise,
+        },
+        promoMessage: `Happy Birthday! Free ${bestGift.name} (worth ₹${(bestGift.pricePaise / 100).toFixed(0)}) added from ${restaurantId}.`,
+      };
+    }
+
+    const pct = subtotalPaise >= 50000 ? 20 : 15;
+    const rawDiscount = Math.round((subtotalPaise * pct) / 100);
+    const cappedDiscount = Math.min(BIRTHDAY_DISCOUNT_CAP_PAISE, rawDiscount);
+    return {
+      discountPaise: cappedDiscount,
+      discountType: "BIRTHDAY_PERCENT",
+      birthdayGift: null,
+      promoMessage: `Happy Birthday! ${pct}% birthday discount applied (₹${(cappedDiscount / 100).toFixed(2)}, capped at ₹200).`,
+    };
+  }
+
+  if (
+    profile.consecutiveDelayedOrders >= DELAY_STREAK_THRESHOLD &&
+    profile.totalDelayedMinutes > 0
+  ) {
+    const delayDiscount = Math.round((subtotalPaise * 10) / 100);
+    return {
+      discountPaise: delayDiscount,
+      discountType: "DELAY_10",
+      birthdayGift: null,
+      promoMessage: `10% delay compensation applied (${profile.consecutiveDelayedOrders} consecutive delayed orders, ${profile.totalDelayedMinutes}m total delay).`,
+    };
+  }
+
+  return { discountPaise: 0, discountType: null, birthdayGift: null, promoMessage: null };
 }
 
 export function computeCartHash(
@@ -349,6 +459,10 @@ export async function viewCart(db: AppDb, userId: string) {
       restaurant: null,
       items: [],
       subtotalPaise: 0,
+      discountPaise: 0,
+      discountType: null,
+      birthdayGift: null,
+      promoMessage: null,
       deliveryFeePaise: 0,
       taxPaise: 0,
       totalPaise: 0,
@@ -381,7 +495,14 @@ export async function viewCart(db: AppDb, userId: string) {
   }));
 
   const subtotalPaise = items.reduce((sum, i) => sum + i.lineTotalPaise, 0);
-  const fees = computeFeesAndTotal(subtotalPaise);
+  const promo = await computePromotionsForCart(
+    db,
+    profile,
+    restaurant.id,
+    restaurant.cuisine,
+    subtotalPaise
+  );
+  const fees = computeFeesAndTotal(subtotalPaise, promo.discountPaise);
   const slowestPrep = Math.max(...items.map((i) => i.prepMinutes));
   const eta = computeEtaMinutes(
     slowestPrep,
@@ -409,6 +530,9 @@ export async function viewCart(db: AppDb, userId: string) {
     },
     items,
     ...fees,
+    discountType: promo.discountType,
+    birthdayGift: promo.birthdayGift,
+    promoMessage: promo.promoMessage,
     totalRupees: fees.totalPaise / 100,
     etaMinutes: eta.etaMinutes,
     cartHash,
@@ -692,13 +816,30 @@ export async function previewOrder(
     }
   }
 
+  // Recompute promotion with sessionConstraints (in case birthday gift needs stricter session allergen filter)
+  const rRows = await db
+    .select()
+    .from(restaurants)
+    .where(eq(restaurants.id, cart.restaurant.id))
+    .limit(1);
+  const restaurantRow = rRows[0]!;
+  const promo = await computePromotionsForCart(
+    db,
+    profile,
+    restaurantRow.id,
+    restaurantRow.cuisine,
+    cart.subtotalPaise,
+    options.sessionConstraints
+  );
+  const fees = computeFeesAndTotal(cart.subtotalPaise, promo.discountPaise);
+
   // Hard cap check from explicit request max_total (in rupees -> paise)
   if (options.maxTotalRupees !== undefined) {
     const maxTotalPaise = Math.round(options.maxTotalRupees * 100);
-    if (cart.totalPaise > maxTotalPaise) {
+    if (fees.totalPaise > maxTotalPaise) {
       throw new DomainError(
         "BUDGET_EXCEEDED",
-        `Order total ₹${(cart.totalPaise / 100).toFixed(2)} exceeds your requested limit of ₹${options.maxTotalRupees}.`,
+        `Order total ₹${(fees.totalPaise / 100).toFixed(2)} exceeds your requested limit of ₹${options.maxTotalRupees}.`,
         400
       );
     }
@@ -707,17 +848,17 @@ export async function previewOrder(
   const warnings: string[] = [];
   if (
     profile.defaultBudgetPaise !== null &&
-    cart.totalPaise > profile.defaultBudgetPaise
+    fees.totalPaise > profile.defaultBudgetPaise
   ) {
     warnings.push(
-      `Order total ₹${(cart.totalPaise / 100).toFixed(2)} exceeds your profile default budget of ₹${(profile.defaultBudgetPaise / 100).toFixed(2)}.`
+      `Order total ₹${(fees.totalPaise / 100).toFixed(2)} exceeds your profile default budget of ₹${(profile.defaultBudgetPaise / 100).toFixed(2)}.`
     );
   }
 
-  const requiresReconfirmation = cart.totalPaise > RECONFIRMATION_THRESHOLD_PAISE;
+  const requiresReconfirmation = fees.totalPaise > RECONFIRMATION_THRESHOLD_PAISE;
   if (requiresReconfirmation) {
     warnings.push(
-      `Order total ₹${(cart.totalPaise / 100).toFixed(2)} is above ₹2,000 and requires a second explicit confirmation with confirmed_total.`
+      `Order total ₹${(fees.totalPaise / 100).toFixed(2)} is above ₹2,000 and requires a second explicit confirmation with confirmed_total.`
     );
   }
 
@@ -739,10 +880,14 @@ export async function previewOrder(
     cartHash: cart.cartHash,
     restaurantId: cart.restaurant.id,
     itemsSnapshot,
-    subtotalPaise: cart.subtotalPaise,
-    deliveryFeePaise: cart.deliveryFeePaise,
-    taxPaise: cart.taxPaise,
-    totalPaise: cart.totalPaise,
+    subtotalPaise: fees.subtotalPaise,
+    discountPaise: fees.discountPaise,
+    discountType: promo.discountType,
+    birthdayGiftDishId: promo.birthdayGift?.dishId ?? null,
+    birthdayGiftDishName: promo.birthdayGift?.dishName ?? null,
+    deliveryFeePaise: fees.deliveryFeePaise,
+    taxPaise: fees.taxPaise,
+    totalPaise: fees.totalPaise,
     etaMinutes: cart.etaMinutes,
     warnings,
     requiresReconfirmation,
@@ -755,12 +900,16 @@ export async function previewOrder(
     restaurant: cart.restaurant,
     items: itemsSnapshot,
     fees: {
-      deliveryFeePaise: cart.deliveryFeePaise,
-      taxPaise: cart.taxPaise,
+      deliveryFeePaise: fees.deliveryFeePaise,
+      taxPaise: fees.taxPaise,
     },
-    subtotalPaise: cart.subtotalPaise,
-    totalPaise: cart.totalPaise,
-    totalRupees: cart.totalPaise / 100,
+    subtotalPaise: fees.subtotalPaise,
+    discountPaise: fees.discountPaise,
+    discountType: promo.discountType,
+    birthdayGift: promo.birthdayGift,
+    promoMessage: promo.promoMessage,
+    totalPaise: fees.totalPaise,
+    totalRupees: fees.totalPaise / 100,
     etaMinutes: cart.etaMinutes,
     warnings,
     requiresReconfirmation,
@@ -950,6 +1099,8 @@ export async function placeOrder(
       confirmationId: preview.id,
       status: "PLACED",
       subtotalPaise: preview.subtotalPaise,
+      discountPaise: preview.discountPaise,
+      discountType: preview.discountType,
       deliveryFeePaise: preview.deliveryFeePaise,
       taxPaise: preview.taxPaise,
       totalPaise: preview.totalPaise,
@@ -962,16 +1113,53 @@ export async function placeOrder(
     });
 
     await tx.insert(orderItems).values(
-      preview.itemsSnapshot.map((item) => ({
-        id: generateId("oi"),
-        orderId,
-        dishId: item.dishId,
-        dishName: item.dishName,
-        unitPricePaise: item.unitPricePaise,
-        quantity: item.quantity,
-        lineTotalPaise: item.lineTotalPaise,
-      }))
+      [
+        ...preview.itemsSnapshot.map((item) => ({
+          id: generateId("oi"),
+          orderId,
+          dishId: item.dishId,
+          dishName: item.dishName,
+          unitPricePaise: item.unitPricePaise,
+          quantity: item.quantity,
+          lineTotalPaise: item.lineTotalPaise,
+        })),
+        ...(preview.discountType === "BIRTHDAY_GIFT" &&
+        preview.birthdayGiftDishId &&
+        preview.birthdayGiftDishName
+          ? [
+              {
+                id: generateId("oi"),
+                orderId,
+                dishId: preview.birthdayGiftDishId,
+                dishName: `${preview.birthdayGiftDishName} (Birthday Gift)`,
+                unitPricePaise: 0,
+                quantity: 1,
+                lineTotalPaise: 0,
+              },
+            ]
+          : []),
+      ]
     );
+
+    if (preview.discountType === "DELAY_10") {
+      await tx
+        .update(profiles)
+        .set({
+          totalDelayedMinutes: 0,
+          consecutiveDelayedOrders: 0,
+          updatedAt: placedAt,
+        })
+        .where(eq(profiles.userId, userId));
+    } else if (
+      preview.discountType === "BIRTHDAY_PERCENT" ||
+      preview.discountType === "BIRTHDAY_GIFT"
+    ) {
+      const { year } = getTodayIstDateParts(placedAt);
+      await tx
+        .update(profiles)
+        .set({ lastBirthdayPerkYear: year, updatedAt: placedAt })
+        .where(eq(profiles.userId, userId));
+    }
 
     await tx.insert(orderEvents).values({
       id: generateId("evt"),
@@ -994,6 +1182,8 @@ export async function placeOrder(
       restaurantId: preview.restaurantId,
       restaurantName: restaurant.name,
       subtotalPaise: preview.subtotalPaise,
+      discountPaise: preview.discountPaise,
+      discountType: preview.discountType,
       deliveryFeePaise: preview.deliveryFeePaise,
       taxPaise: preview.taxPaise,
       totalPaise: preview.totalPaise,
@@ -1084,6 +1274,35 @@ export async function syncOrderLifecycle(
       .update(orders)
       .set({ status: latestStatus, updatedAt: new Date() })
       .where(eq(orders.id, orderId));
+  }
+
+  if (latestStatus === "DELIVERED" && !order.delayRecordedAt) {
+    const claimed = await db
+      .update(orders)
+      .set({ delayRecordedAt: new Date() })
+      .where(and(eq(orders.id, orderId), isNull(orders.delayRecordedAt)))
+      .returning({ id: orders.id });
+
+    if (claimed.length > 0) {
+      if (offsetMinutes > 0) {
+        await db
+          .update(profiles)
+          .set({
+            totalDelayedMinutes: sql`${profiles.totalDelayedMinutes} + ${offsetMinutes}`,
+            consecutiveDelayedOrders: sql`${profiles.consecutiveDelayedOrders} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(eq(profiles.userId, order.userId));
+      } else {
+        await db
+          .update(profiles)
+          .set({
+            consecutiveDelayedOrders: 0,
+            updatedAt: new Date(),
+          })
+          .where(eq(profiles.userId, order.userId));
+      }
+    }
   }
 
   return latestStatus;

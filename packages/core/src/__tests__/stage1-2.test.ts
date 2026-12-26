@@ -11,11 +11,14 @@ import {
   createEvalUserAndToken,
   DomainError,
   getMenu,
+  getProfile,
+  getTodayIstDateParts,
   getUserOrderPreferences,
   haversineKm,
   orders,
   placeOrder,
   previewOrder,
+  profiles,
   replaceCartItem,
   sanitizeUntrustedText,
   searchRestaurants,
@@ -380,5 +383,88 @@ describe("Stage 1 & 2: Core Schema, Seed, Auth, Safety & Commerce", () => {
     const afterZero = await viewCart(conn.db, u.userId);
     expect(afterZero.items).toHaveLength(0);
     expect(afterZero.restaurant).toBeNull();
+  });
+
+  it("applies 10% delay compensation after 3 consecutive delayed orders and resets delay bank", async () => {
+    const u = await createEvalUserAndToken(conn.db, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 1000,
+    });
+
+    await conn.db
+      .update(profiles)
+      .set({ consecutiveDelayedOrders: 3, totalDelayedMinutes: 9 })
+      .where(eq(profiles.userId, u.userId));
+
+    await addToCart(conn.db, u.userId, { dishId: "D0001", quantity: 1 });
+    const prev = await previewOrder(conn.db, u.userId);
+    expect(prev.discountType).toBe("DELAY_10");
+    expect(prev.discountPaise).toBe(Math.round(prev.subtotalPaise * 0.1));
+
+    await placeOrder(conn.db, u.userId, { confirmationId: prev.confirmationId });
+    const updatedProfile = await getProfile(conn.db, u.userId);
+    expect(updatedProfile.consecutiveDelayedOrders).toBe(0);
+    expect(updatedProfile.totalDelayedMinutes).toBe(0);
+  });
+
+  it("applies birthday perk (capped at Rs 200 or free safe dessert) and preserves delay bank", async () => {
+    const { monthDay } = getTodayIstDateParts();
+    const u = await createEvalUserAndToken(conn.db, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 2000,
+    });
+
+    // User has BOTH birthday today AND 3 consecutive delayed orders
+    await conn.db
+      .update(profiles)
+      .set({
+        birthDate: `1999-${monthDay}`,
+        consecutiveDelayedOrders: 3,
+        totalDelayedMinutes: 8,
+      })
+      .where(eq(profiles.userId, u.userId));
+
+    // R001 has no dessert under Rs 200 -> gets 20% birthday discount capped at Rs 200 for >= Rs 500 order
+    await addToCart(conn.db, u.userId, { dishId: "D0001", quantity: 4 }); // 4 * 343 = Rs 1,372
+    const prev = await previewOrder(conn.db, u.userId);
+    expect(prev.discountType).toBe("BIRTHDAY_PERCENT");
+    expect(prev.discountPaise).toBe(20000); // capped at Rs 200
+
+    await placeOrder(conn.db, u.userId, { confirmationId: prev.confirmationId });
+    const afterBday = await getProfile(conn.db, u.userId);
+    // Delay bank must be preserved because birthday perk was used!
+    expect(afterBday.consecutiveDelayedOrders).toBe(3);
+    expect(afterBday.totalDelayedMinutes).toBe(8);
+
+    // Next order (not eligible for birthday perk again this year) uses DELAY_10
+    await addToCart(conn.db, u.userId, { dishId: "D0001", quantity: 1 });
+    const prev2 = await previewOrder(conn.db, u.userId);
+    expect(prev2.discountType).toBe("DELAY_10");
+  });
+
+  it("locks birthDate once set and rejects attempts to change or clear it", async () => {
+    const u = await createEvalUserAndToken(conn.db, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 500,
+    });
+
+    // Can set once when null
+    const setOnce = await updateProfile(conn.db, u.userId, { birthDate: "2000-05-15" });
+    expect(setOnce.birthDate).toBe("2000-05-15");
+
+    // Cannot change or clear afterward
+    await expect(
+      updateProfile(conn.db, u.userId, { birthDate: "2000-05-16" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await expect(
+      updateProfile(conn.db, u.userId, { birthDate: null })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

@@ -132,6 +132,17 @@ const DDL_STATEMENTS = [
     note TEXT,
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS birth_date TEXT`,
+  `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS total_delayed_minutes INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS consecutive_delayed_orders INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS last_birthday_perk_year INTEGER`,
+  `ALTER TABLE previews ADD COLUMN IF NOT EXISTS discount_paise INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE previews ADD COLUMN IF NOT EXISTS discount_type TEXT`,
+  `ALTER TABLE previews ADD COLUMN IF NOT EXISTS birthday_gift_dish_id TEXT`,
+  `ALTER TABLE previews ADD COLUMN IF NOT EXISTS birthday_gift_dish_name TEXT`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_paise INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_type TEXT`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS delay_recorded_at TIMESTAMPTZ`,
 ];
 
 export async function ensureSchema(db: AppDb): Promise<void> {

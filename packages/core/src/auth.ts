@@ -60,6 +60,10 @@ export function verifySessionCookie(cookieValue: string | undefined): string | n
   return userId;
 }
 
+const BirthDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Birth date must be YYYY-MM-DD");
+
 export const SignupInputSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
   password: z.string().min(8).max(128),
@@ -68,6 +72,7 @@ export const SignupInputSchema = z.object({
   diet: z.enum(DIET_VALUES).default("veg"),
   allergens: z.array(z.string()).default([]),
   defaultBudgetRupees: z.number().int().positive().max(100000).optional(),
+  birthDate: BirthDateSchema.optional(),
   addressLabel: z.string().trim().min(1).max(200).optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
@@ -91,6 +96,7 @@ export const UpdateProfileInputSchema = z.object({
   diet: z.enum(DIET_VALUES).optional(),
   allergens: z.array(z.string()).optional(),
   defaultBudgetRupees: z.number().int().positive().max(100000).nullable().optional(),
+  birthDate: BirthDateSchema.nullable().optional(),
   city: z.enum(CITIES).optional(),
   addressLabel: z.string().trim().min(1).max(200).optional(),
   lat: z.number().min(-90).max(90).optional(),
@@ -104,6 +110,10 @@ export interface UserProfileDTO {
   diet: Diet;
   allergens: string[];
   defaultBudgetPaise: number | null;
+  birthDate: string | null;
+  totalDelayedMinutes: number;
+  consecutiveDelayedOrders: number;
+  lastBirthdayPerkYear: number | null;
   city: City;
   addressLabel: string;
   lat: number;
@@ -159,6 +169,10 @@ export async function getProfile(db: AppDb, userId: string): Promise<UserProfile
       diet: profiles.diet,
       allergens: profiles.allergens,
       defaultBudgetPaise: profiles.defaultBudgetPaise,
+      birthDate: profiles.birthDate,
+      totalDelayedMinutes: profiles.totalDelayedMinutes,
+      consecutiveDelayedOrders: profiles.consecutiveDelayedOrders,
+      lastBirthdayPerkYear: profiles.lastBirthdayPerkYear,
       city: profiles.city,
       addressLabel: profiles.addressLabel,
       lat: profiles.lat,
@@ -180,6 +194,10 @@ export async function getProfile(db: AppDb, userId: string): Promise<UserProfile
     diet: (normalizeDiet(row.diet) ?? "veg") as Diet,
     allergens: normalizeAllergens(row.allergens),
     defaultBudgetPaise: row.defaultBudgetPaise,
+    birthDate: row.birthDate ?? null,
+    totalDelayedMinutes: row.totalDelayedMinutes ?? 0,
+    consecutiveDelayedOrders: row.consecutiveDelayedOrders ?? 0,
+    lastBirthdayPerkYear: row.lastBirthdayPerkYear ?? null,
     city: row.city as City,
     addressLabel: row.addressLabel,
     lat: row.lat,
@@ -224,6 +242,7 @@ export async function signupUser(
     diet: input.diet,
     allergens: normalizeAllergens(input.allergens),
     defaultBudgetPaise: input.defaultBudgetRupees ? input.defaultBudgetRupees * 100 : null,
+    birthDate: input.birthDate ?? null,
     city: input.city,
     addressLabel: input.addressLabel ?? cityDefaults.address,
     lat: input.lat ?? cityDefaults.lat,
@@ -278,6 +297,18 @@ export async function updateProfile(
   const patch = parsed.data;
   const current = await getProfile(db, userId);
 
+  if (
+    current.birthDate !== null &&
+    patch.birthDate !== undefined &&
+    patch.birthDate !== current.birthDate
+  ) {
+    throw new DomainError(
+      "FORBIDDEN",
+      "Birth date cannot be changed once set.",
+      403
+    );
+  }
+
   const nextCity = patch.city ?? current.city;
   const cityDefaults = CITY_DEFAULT_COORDS[nextCity];
   const cityChanged = patch.city !== undefined && patch.city !== current.city;
@@ -296,6 +327,7 @@ export async function updateProfile(
             ? null
             : patch.defaultBudgetRupees * 100
           : current.defaultBudgetPaise,
+      birthDate: patch.birthDate !== undefined ? patch.birthDate : current.birthDate,
       city: nextCity,
       addressLabel:
         patch.addressLabel ?? (cityChanged ? cityDefaults.address : current.addressLabel),
