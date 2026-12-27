@@ -1056,6 +1056,7 @@ export async function runGenieStream(params: {
   token: string;
   apiUrl: string;
   profileDiet?: Diet;
+  profileAllergens?: string[];
   orderPreferences?: OrderPreferencesSummary | null;
   ambientContext?: AmbientContext | null;
   model?: LanguageModel;
@@ -1064,11 +1065,18 @@ export async function runGenieStream(params: {
   const userTexts = extractUserTexts(params.messages);
 
   const model = params.model ?? resolveModelFromEnv();
-  const constraints = await extractSessionConstraintsWithLlm(
+  const extracted = await extractSessionConstraintsWithLlm(
     userTexts,
     params.profileDiet,
     model
   );
+  const constraints: SessionConstraints = {
+    ...extracted,
+    excludedAllergens: normalizeAllergens([
+      ...(params.profileAllergens ?? []),
+      ...extracted.excludedAllergens,
+    ]).sort(),
+  };
   const gate = await evaluateOrderingGateWithClassifier(
     params.messages,
     model,
@@ -1115,17 +1123,25 @@ export async function runGenieTurn(params: {
   token: string;
   apiUrl: string;
   profileDiet?: Diet;
+  profileAllergens?: string[];
   model?: LanguageModel;
   voiceMeta?: VoiceGateMeta;
 }) {
   const userTexts = extractUserTexts(params.messages);
 
   const model = params.model ?? resolveModelFromEnv();
-  const constraints = await extractSessionConstraintsWithLlm(
+  const extracted = await extractSessionConstraintsWithLlm(
     userTexts,
     params.profileDiet,
     model
   );
+  const constraints: SessionConstraints = {
+    ...extracted,
+    excludedAllergens: normalizeAllergens([
+      ...(params.profileAllergens ?? []),
+      ...extracted.excludedAllergens,
+    ]).sort(),
+  };
   const gate = await evaluateOrderingGateWithClassifier(
     params.messages,
     model,

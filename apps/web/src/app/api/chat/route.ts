@@ -22,6 +22,7 @@ export async function POST(req: Request) {
 
   let token = body.token;
   let profileDiet = body.profileDiet;
+  let profileAllergens: string[] = [];
   let userLat: number | undefined;
   let userLng: number | undefined;
   let orderPreferences: OrderPreferencesSummary | null = null;
@@ -34,9 +35,10 @@ export async function POST(req: Request) {
     });
     if (meRes.ok) {
       const meData = (await meRes.json()) as {
-        user: { diet: Diet; lat?: number; lng?: number };
+        user: { diet: Diet; allergens?: string[]; lat?: number; lng?: number };
       };
       profileDiet = profileDiet ?? meData.user.diet;
+      profileAllergens = Array.isArray(meData.user.allergens) ? meData.user.allergens : [];
       userLat = meData.user.lat;
       userLng = meData.user.lng;
       const tokRes = await fetch(`${apiUrl}/api/me/token`, {
@@ -57,15 +59,19 @@ export async function POST(req: Request) {
     );
   }
 
-  if (userLat === undefined || userLng === undefined) {
+  if (userLat === undefined || userLng === undefined || profileAllergens.length === 0) {
     try {
       const meRes = await fetch(`${apiUrl}/api/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (meRes.ok) {
         const meData = (await meRes.json()) as {
-          user: { lat?: number; lng?: number };
+          user: { diet?: Diet; allergens?: string[]; lat?: number; lng?: number };
         };
+        profileDiet = profileDiet ?? meData.user.diet;
+        if (Array.isArray(meData.user.allergens)) {
+          profileAllergens = meData.user.allergens;
+        }
         userLat = meData.user.lat;
         userLng = meData.user.lng;
       }
@@ -99,6 +105,7 @@ export async function POST(req: Request) {
     token,
     apiUrl,
     profileDiet,
+    profileAllergens,
     orderPreferences,
     ambientContext,
     voiceMeta: body.voiceMeta,
