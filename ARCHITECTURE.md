@@ -58,6 +58,11 @@ Defined in [schema.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/pa
 - **Voice Output (`toSpeakableSummary`, `createSpeechOutputController`)**: Streams completed sentences through `speechSynthesis` while stripping tool traces, raw JSON, URLs, HTML, and markdown, and speaking prices as `"rupees"`. Off by default, remembered in `localStorage`, and immediately cancelled when the user speaks or sends a message.
 - **Spoken Safety Loop (`evaluateOrderingGateWithClassifier`)**: When `voiceMeta.source === "voice"`, low/missing confidence or empty transcripts fail closed as `"other"`. Spoken confirmations require `readbackDelivered === true` (preview readback delivered in the previous turn), zero edit markers, and strict classifier `"confirm"`. Orders above ₹2,000 (`requiresReconfirmation`) reject spoken confirmation and require the on-screen Confirm button (`source === "button"`).
 
+### Bonus Features & Server-Computed Discounts
+- **Delay Compensation (`DELAY_10` in `packages/core/src/commerce.ts`)**: When a delivered order is delayed, `totalDelayedMinutes` and `consecutiveDelayedOrders` increment on `profiles`. Once `consecutiveDelayedOrders >= 3` (`DELAY_STREAK_THRESHOLD`), `computePromotionsForCart()` applies a **10%** subtotal discount; `placeOrder()` resets both counters to `0`. An on-time delivery resets `consecutiveDelayedOrders` to `0`.
+- **Birthday Perk (`BIRTHDAY_GIFT` / `BIRTHDAY_PERCENT`)**: `birthDate` is immutable once set in `updateProfile()` (`auth.ts`). Once per calendar year (`lastBirthdayPerkYear !== year`) on the user's birthday, `computePromotionsForCart()` checks for a safe gift dish up to **₹150** (subtotal `< ₹500`) or **₹200** (`>= ₹500`), falling back to a **15%** / **20%** discount capped at **₹200** (`BIRTHDAY_DISCOUNT_CAP_PAISE`). Recomputed inside `previewOrder()` and locked on `placeOrder()`.
+- **Preference Memory (G2) & Ambient Context**: `/api/me/preferences` feeds past favourites into Genie's prompt, and `getTimeOfDayContext()` / `fetchCityWeather()` supply IST meal-period and cached weather hints.
+
 ---
 
 ## 5. M1–M6 Audit

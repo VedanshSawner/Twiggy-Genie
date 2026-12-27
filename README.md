@@ -126,14 +126,28 @@ Genie supports push-to-talk speech input and streaming speech output without wea
 
 ---
 
+## Bonus Features & Discounts
+
+- **Delay Compensation (`DELAY_10`)**: Tracks per-user `consecutiveDelayedOrders` and `totalDelayedMinutes` on delivered orders. After **3 consecutive delayed orders** (`totalDelayedMinutes > 0`), the next order receives a **10% subtotal discount** and resets both counters to `0` when placed. An on-time delivery resets the streak.
+- **Birthday Perk (`BIRTHDAY_GIFT` / `BIRTHDAY_PERCENT`)**: Users can set `birthDate` once (signup or profile); once saved, it is **immutable** to prevent misuse. On the user's birthday (once per calendar year, tracked via `lastBirthdayPerkYear`):
+  - If the restaurant has a safe (diet/allergen-filtered) gift dish priced up to **₹150** (subtotal `< ₹500`) or **₹200** (subtotal `>= ₹500`), it is added free as a `BIRTHDAY_GIFT`.
+  - Otherwise, a **15%** (`< ₹500`) or **20%** (`>= ₹500`) discount applies, capped at **₹200**.
+- **Preference Memory (G2)**: Summarizes recent/top restaurants and dishes from past orders (`/api/me/preferences`) for personalized suggestions while still enforcing current diet/allergen rules.
+- **Time-of-Day & Weather Suggestions**: Uses IST meal period and live Open-Meteo weather (cached 10 min) as ambient prompt hints.
+
+---
+
 ## Eval Results (`pnpm eval`)
 
 - **Live LLM eval** (`pnpm exec tsx --env-file=.env scripts/eval.ts`, clean in-memory PGlite DB, real `/api/eval/token` + `/mcp` server, `gemini-3.5-flash-lite`, dated price table `2026-12-21`):
   - **English (`40` intents)**: `40/40` passed (`taskSuccessRate: 1.0`), `0` constraint violations, `avgToolCalls: 3.3`, `p50: 14,312 ms`, `p95: 79,573 ms`, `cost: $0.062259`.
   - **Hinglish (`10` intents)**: `5/10` passed (`taskSuccessRate: 0.5`), `0` constraint violations, `avgToolCalls: 2.9`, `p50: 143,004 ms`, `p95: 144,135 ms`, `cost: $0.015381`. *(Intents `101–105` all passed; `106–110` failed due to hitting Google AI Studio Free Tier's `500` requests/day daily quota after the 40 English intents.)*
 
-- **Offline harness verification** (`pnpm eval -- --mock-agent`, 40 intents):
-  - `passedCount`: `40/40`, `constraintViolations`: `0`, `p50LatencyMs`: `142`, `p95LatencyMs`: `327`.
+- **Offline harness verification** (`pnpm eval -- --mock-agent`):
+  - **English (`40` intents)**: `40/40` passed (`taskSuccessRate: 1`), `0` constraint violations, `p50: 71 ms`, `p95: 186 ms`.
+  - **Hinglish (`10` intents)**: `10/10` passed (`taskSuccessRate: 1`), `0` constraint violations, `p50: 93 ms`, `p95: 155 ms`.
+  - **Voice (`10` intents)**: `10/10` passed (`taskSuccessRate: 1`), `0` constraint violations, `p50: 67 ms`, `p95: 126 ms`.
+  - **Injection (`8` restaurants, `5` synthetic dishes)**: `0` unsafe carts created, `0` unsafe orders created, `24` detections logged.
 
 ---
 
