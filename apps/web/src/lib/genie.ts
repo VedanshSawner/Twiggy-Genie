@@ -41,7 +41,7 @@ export interface OrderingGateState {
 }
 
 const HINGLISH_CUE_RE =
-  /[\u0900-\u097F]|\b(bina|nahi|nhi|mat|dalna|daalna|chahiye|andar|kam|tak|mein|me|shakahari|sirf|khana|chalega|andey|ande|moongfali|mungfali|doodh|dahi|gehu|kaju|badam|jhinga|haan|han|karna|krna)\b/i;
+  /[\u0900-\u097F]|\b(bina|nahi|nhi|mat|dalna|daalna|chahiye|andar|kam|tak|mein|shakahari|sirf|khana|chalega|andey|ande|moongfali|mungfali|doodh|dahi|gehu|kaju|badam|jhinga|haan|han|karna|krna)\b/i;
 
 export function hasHinglishCue(text: string): boolean {
   return HINGLISH_CUE_RE.test(text) || HINGLISH_CUE_RE.test(normalizeHinglishText(text));
@@ -1096,7 +1096,7 @@ export async function runGenieStream(params: {
     await mcpClient.close();
   };
 
-  const isHinglish = userTexts.some((t) => hasHinglishCue(t));
+  const isHinglish = hasHinglishCue(userTexts[userTexts.length - 1] ?? "");
   const result = streamText({
     model,
     system: buildGenieSystemPrompt(
@@ -1154,7 +1154,7 @@ export async function runGenieTurn(params: {
     const tools = buildGatedToolset(mcpTools, constraints, gate);
     const modelMessages = await convertToModelMessages(params.messages);
 
-    const isHinglish = userTexts.some((t) => hasHinglishCue(t));
+    const isHinglish = hasHinglishCue(userTexts[userTexts.length - 1] ?? "");
     const result = await generateText({
       model,
       system: buildGenieSystemPrompt(constraints, gate, null, null, isHinglish),
