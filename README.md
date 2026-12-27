@@ -151,6 +151,40 @@ Genie supports push-to-talk speech input and streaming speech output without wea
 
 ---
 
+## Test Logins
+
+- **Demo account**: `vedz@gmail.com` / `12345678` *(or sign up a fresh account in the UI)*
+- **Fresh isolated MCP user**: use `POST /api/eval/token` below to mint a per-user bearer token immediately with default delivery coordinates in the requested city.
+
+---
+
+## Feature Status
+
+| Feature | Status | Notes |
+|---|---|---|
+| **M1** Auth, profile & user isolation | Done | Sign up/login (`bcrypt` + `httpOnly` cookie), immutable `birthDate`, diet/allergens/budget/address, per-user carts & orders |
+| **M2** Commerce API & order simulator | Done | Filters (cuisine, veg, price, rating, ETA), single-restaurant cart, closed-restaurant blocking, timestamp-driven lifecycle |
+| **M3** Remote MCP server (`/mcp`) | Done | Streamable HTTP, bearer auth, 8 Zod-typed tools, 5-min single-use `confirmation_id`, `>₹2,000` reconfirmation |
+| **M4** Genie streaming agent | Done | Host-code ordering gate, constraint injection, live cart panel, multi-turn edits, one clarifying question when ambiguous |
+| **M5** Code-level guardrails | Done | `checkDishAllowed`, fail-closed unknown fields, budget caps, English/Hinglish/Devanagari injection stripping & `untrusted_text` |
+| **M6** Eval harness (`scripts/eval.ts`) | Done | 40 English (live `40/40`), 10 Hinglish (live `5/10` due to free-tier quota; offline `10/10`), 10 Voice (offline `10/10`), Injection (`0` unsafe) |
+| **G1** Streaming tool-call trace | Done | Live streamed replies with expandable, sanitized tool-call traces |
+| **G2** Preference memory | Done | `/api/me/preferences` summarizes past orders for personalized suggestions |
+| **G3** Live order tracking | Done | Polls/updates order status lifecycle driven by server timestamps in UI & `track_order` |
+| **Hinglish & Devanagari** | Done | Liberal restriction extraction (`hinglish-lexicon.json` + fuzzy 6+ letter match), strict confirmation gate |
+| **Voice I/O (Web Speech)** | Done (mock-tested) | Push-to-talk `en-IN`/`hi-IN`, streaming `speechSynthesis`, readback safety loop, `>₹2,000` button-only confirm (no live hardware test in CI) |
+| **Delay & Birthday Discounts** | Done | `DELAY_10` (after 3 consecutive delayed orders) and `BIRTHDAY_GIFT` / `BIRTHDAY_PERCENT` (capped at ₹200) |
+| **Time-of-Day & Weather Hints** | Done | IST meal period + cached Open-Meteo weather context |
+
+---
+
+## AI Usage Log
+
+- **Tools used**: Google Antigravity (AI coding assistant) for scaffolding the pnpm monorepo, iterating on Drizzle schemas and Express/MCP handlers, implementing Hinglish/Devanagari normalization, injection sanitization, Web Speech voice controllers, writing Vitest suites, debugging Vercel/Render deployment & CORS issues, and drafting documentation.
+- **Verification**: All business rules, safety checks, build steps, and tests were verified locally via `pnpm build`, `pnpm -r test`, `pnpm eval -- --mock-agent`, and live Gemini API / `/mcp` probes; AI-generated code and docs were reviewed directly against `/data` and test output.
+
+---
+
 ## Limitations
 
 1. **External MCP Clients & Human Confirmation**: As noted in `place_order`'s tool description and `ARCHITECTURE.md`, the MCP server cannot cryptographically prove that a human said "yes" to an external MCP client (such as Cursor or Claude Desktop). It enforces `confirmation_id` validity, expiry (5 min), single-use atomicity, cart-hash binding, and `confirmed_total` above ₹2,000.

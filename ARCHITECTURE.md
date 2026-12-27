@@ -75,3 +75,14 @@ Defined in [schema.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/pa
 | **M4** | Next.js web app, streaming chat, tool-call trace, live cart, host-code ordering gate & constraint injection | [genie.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/apps/web/src/lib/genie.ts), [page.tsx](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/apps/web/src/app/page.tsx), [genie-gate.test.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/apps/web/src/__tests__/genie-gate.test.ts) | Met |
 | **M5** | `checkDishAllowed` (4 diets, synonyms, fail-closed), injection stripping, budget hard cap vs soft warning | [safety.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/packages/core/src/safety.ts), [stage1-2.test.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/packages/core/src/__tests__/stage1-2.test.ts), [mcp.test.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/apps/server/src/__tests__/mcp.test.ts) | Met |
 | **M6** | `pnpm eval` across 40 intents, DB grading, traces, latency & dated cost table | [eval.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/scripts/eval.ts) | Harness verified offline (`--mock-agent`); live LLM run requires an API key in `.env` |
+
+---
+
+## 6. Key Trade-offs
+
+1. **Deterministic server/host guardrails vs. prompt-only rules**: Enforcing diet, allergens, budget, injection stripping, and `confirmation_id` checks in `packages/core` and `genie.ts` adds extra DB checks and host code, but keeps `/mcp` safe even when an external or tricked LLM obeys injected menu text.
+2. **Fail-closed safety vs. recall**: Blocking dishes with missing diet/allergen metadata and failing closed on low-confidence voice (`< 0.75`) or classifier errors occasionally rejects borderline requests, which is preferred over risking an allergen violation or accidental order.
+3. **Single-restaurant carts vs. multi-restaurant checkout**: Locking each cart to one restaurant keeps ETA, delivery fee, and promotion math simple and consistent, at the cost of requiring separate orders for items from two restaurants.
+4. **Liberal restrictions vs. strict confirmation (Hinglish & Voice)**: Combining regex + lexicon + raw-message LLM extraction catches more dietary restrictions, while requiring unambiguous intent, zero edit markers, prior readback (voice), and button-only confirmation above ₹2,000 prevents accidental orders.
+5. **PGlite default vs. external Postgres (Neon)**: Defaulting to embedded PGlite makes fresh clones and tests zero-setup (`memory://`), while production uses Neon Postgres via `DATABASE_URL` with the same Drizzle schema.
+6. **External MCP human-confirmation limit**: An MCP server cannot cryptographically prove a human said "yes" inside an external client (Cursor/Claude Desktop); it trades off true end-user proof for atomic, single-use, cart-hash-bound `confirmation_id` enforcement and `confirmed_total` checks above ₹2,000.
