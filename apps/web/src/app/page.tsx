@@ -8,6 +8,8 @@ import {
   History,
   LogOut,
   MapPin,
+  Mic,
+  MicOff,
   Minus,
   PackageCheck,
   Plus,
@@ -15,14 +17,29 @@ import {
   ShieldAlert,
   ShoppingBag,
   Sparkles,
+  Square,
   Trash2,
   UserCog,
   UtensilsCrossed,
+  Volume2,
+  VolumeX,
   Wrench,
   XCircle,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sanitizeToolDisplayText, sanitizeToolTraceValue } from "@/lib/ui-sanitize";
+import {
+  buildPreviewReadback,
+  createSpeechOutputController,
+  createVoiceRecognitionController,
+  getSpeechRecognitionCtor,
+  loadVoiceOutputEnabled,
+  saveVoiceOutputEnabled,
+  shouldAutoSendVoiceTranscript,
+  VOICE_LANGS,
+  type VoiceInputState,
+  type VoiceLang,
+} from "@/lib/voice";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"] as const;
@@ -122,11 +139,42 @@ export default function HomePage() {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [preferences, setPreferences] = useState<OrderPreferences | null>(null);
   const [inputText, setInputText] = useState("");
+  const [voiceLang, setVoiceLang] = useState<VoiceLang>("en-IN");
+  const [voiceState, setVoiceState] = useState<VoiceInputState>("idle");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [autoSendVoice, setAutoSendVoice] = useState(false);
+  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(false);
+  const [readbackBanner, setReadbackBanner] = useState<string | null>(null);
+
   const chatEndRef = useRef<HTMLDivElement>(null);
   const tokenRef = useRef<string | null>(null);
   const dietRef = useRef<UserProfile["diet"] | undefined>(undefined);
+  const pendingVoiceMetaRef = useRef<{
+    source: "typed" | "voice" | "button";
+    confidence?: number;
+    readbackDelivered?: boolean;
+  }>({ source: "typed" });
+  const lastVoiceMetaRef = useRef<{ transcript: string; confidence: number } | null>(null);
+  const readbackDeliveredRef = useRef(false);
+  const voiceCtrlRef = useRef<ReturnType<typeof createVoiceRecognitionController> | null>(null);
+  const speechCtrlRef = useRef<ReturnType<typeof createSpeechOutputController> | null>(null);
   tokenRef.current = token;
   dietRef.current = user?.diet;
+
+  useEffect(() => {
+    const enabled = loadVoiceOutputEnabled();
+    setVoiceOutputEnabled(enabled);
+    speechCtrlRef.current = createSpeechOutputController(undefined, enabled);
+    return () => {
+      speechCtrlRef.current?.stop();
+      voiceCtrlRef.current?.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    speechCtrlRef.current?.setLang(voiceLang);
+    voiceCtrlRef.current?.setLang(voiceLang);
+  }, [voiceLang]);
 
   const syncProfileForm = useCallback((u: UserProfile) => {
     setCity(u.city);
@@ -200,17 +248,142 @@ export default function HomePage() {
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        body: () => ({ token: tokenRef.current, profileDiet: dietRef.current }),
+        body: () => ({
+          token: tokenRef.current,
+          profileDiet: dietRef.current,
+          voiceMeta: pendingVoiceMetaRef.current,
+        }),
       }),
     []
   );
 
   const { messages, sendMessage, status, error: chatError } = useChat({
     transport,
-    onFinish: () => {
+    onFinish: ({ message }) => {
       void refreshCommerceState(token);
+      speechCtrlRef.current?.flushStreamingText(voiceLang);
+      // Detect preview_order output to deliver spoken + displayed safety readback
+      for (const part of message.parts) {
+        const anyPart = part as Record<string, unknown>;
+        const isPreview =
+          anyPart.type === "tool-preview_order" ||
+          (anyPart.type === "dynamic-tool" && anyPart.toolName === "preview_order");
+        if (isPreview && anyPart.state === "output-available") {
+          const out = (anyPart.output ?? {}) as Record<string, unknown>;
+          const sc = (out.structuredContent ?? out) as Record<string, unknown>;
+          if (typeof sc.confirmationId === "string") {
+            const items = Array.isArray(sc.items)
+              ? (sc.items as Array<{ dishName?: string; quantity?: number }>).map((i) => ({
+                  dishName: String(i.dishName ?? "item"),
+                  quantity: Number(i.quantity ?? 1),
+                }))
+              : [];
+            const rb = buildPreviewReadback({
+              restaurantName: String(sc.restaurantName ?? "restaurant"),
+              items,
+              totalPaise: Number(sc.totalPaise ?? 0),
+              etaMinutes: typeof sc.etaMinutes === "number" ? sc.etaMinutes : undefined,
+              requiresReconfirmation: Boolean(sc.requiresReconfirmation),
+            });
+            setReadbackBanner(rb);
+            readbackDeliveredRef.current = true;
+            speechCtrlRef.current?.speakText(rb, voiceLang);
+          }
+        }
+      }
     },
   });
+
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant") return;
+    const text = last.parts
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join(" ");
+    if (text) {
+      speechCtrlRef.current?.pushFullStreamingText(text, voiceLang);
+    }
+  }, [messages, voiceLang]);
+
+  function toggleVoiceOutput() {
+    const next = !voiceOutputEnabled;
+    setVoiceOutputEnabled(next);
+    saveVoiceOutputEnabled(next);
+    speechCtrlRef.current?.setEnabled(next);
+  }
+
+  function sendWithMeta(
+    text: string,
+    source: "typed" | "voice" | "button",
+    confidence?: number
+  ) {
+    speechCtrlRef.current?.stop();
+    speechCtrlRef.current?.resetStream();
+    pendingVoiceMetaRef.current = {
+      source,
+      confidence,
+      readbackDelivered: readbackDeliveredRef.current,
+    };
+    if (source !== "voice") {
+      lastVoiceMetaRef.current = null;
+    }
+    void sendMessage({ text });
+    if (source !== "button") {
+      setInputText("");
+    }
+    // Reset readback flag after a user turn uses it
+    readbackDeliveredRef.current = false;
+  }
+
+  function handleMicToggle() {
+    setVoiceError(null);
+    speechCtrlRef.current?.stop();
+    if (voiceState === "listening") {
+      voiceCtrlRef.current?.stop();
+      setVoiceState("idle");
+      return;
+    }
+    const ctor = getSpeechRecognitionCtor();
+    const ctrl = createVoiceRecognitionController({
+      ctor,
+      lang: voiceLang,
+      onStateChange: (s) => setVoiceState(s),
+      onError: (msg) => setVoiceError(msg),
+      onTranscript: (ev) => {
+        setInputText(ev.transcript);
+        if (ev.isFinal) {
+          lastVoiceMetaRef.current = {
+            transcript: ev.transcript,
+            confidence: ev.confidence,
+          };
+          const lower = ev.transcript.toLowerCase();
+          const hasNewConstraints = /\b(bina|no|without|allergic|avoid|veg|jain|budget|under|min|minute)\b|मत|बिना|नहीं/i.test(
+            lower
+          );
+          const looksLikeConfirmation = /^(yes|yeah|ok|okay|confirm|haan|han|hn|theek hai|thik hai|हाँ)\b/i.test(
+            lower.trim()
+          );
+          if (
+            shouldAutoSendVoiceTranscript({
+              transcript: ev.transcript,
+              confidence: ev.confidence,
+              autoSendEnabled: autoSendVoice,
+              hasNewConstraints,
+              looksLikeConfirmation,
+            }) &&
+            status !== "submitted" &&
+            status !== "streaming"
+          ) {
+            sendWithMeta(ev.transcript, "voice", ev.confidence);
+            lastVoiceMetaRef.current = null;
+          }
+        }
+      },
+    });
+    voiceCtrlRef.current = ctrl;
+    ctrl.start();
+  }
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -790,6 +963,36 @@ export default function HomePage() {
             </div>
           )}
 
+          {readbackBanner && (
+            <div
+              style={{
+                padding: "10px 14px",
+                borderRadius: 8,
+                background: "rgba(56, 189, 248, 0.12)",
+                border: "1px solid rgba(56, 189, 248, 0.35)",
+                color: "#bae6fd",
+                fontSize: 13,
+              }}
+            >
+              Readback: {readbackBanner}
+            </div>
+          )}
+
+          {voiceError && (
+            <div
+              style={{
+                padding: "8px 12px",
+                borderRadius: 8,
+                background: "var(--warning-soft)",
+                border: "1px solid rgba(251, 191, 36, 0.35)",
+                color: "#fde68a",
+                fontSize: 12,
+              }}
+            >
+              {voiceError}
+            </div>
+          )}
+
           {chatError && (
             <div
               style={{
@@ -811,26 +1014,131 @@ export default function HomePage() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!inputText.trim() || isGenerating) return;
-            void sendMessage({ text: inputText });
-            setInputText("");
+            const vm = lastVoiceMetaRef.current;
+            const isFromVoice = vm !== null && vm.transcript === inputText.trim();
+            sendWithMeta(
+              inputText,
+              isFromVoice ? "voice" : "typed",
+              isFromVoice ? vm.confidence : undefined
+            );
+            lastVoiceMetaRef.current = null;
           }}
           style={{
-            padding: "14px 18px",
+            padding: "12px 18px",
             borderTop: "1px solid var(--border-subtle)",
             display: "flex",
-            gap: 10,
+            flexDirection: "column",
+            gap: 8,
             background: "var(--bg-surface)",
           }}
         >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-muted)", flexWrap: "wrap" }}>
+            <label htmlFor="voice-lang" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              Voice:
+              <select
+                id="voice-lang"
+                name="voiceLang"
+                value={voiceLang}
+                onChange={(e) => setVoiceLang(e.target.value as VoiceLang)}
+                style={{ fontSize: 12, padding: "2px 6px" }}
+              >
+                {VOICE_LANGS.map((l) => (
+                  <option key={l} value={l}>
+                    {l === "en-IN" ? "English (IN)" : "हिन्दी / Hinglish (hi-IN)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor="voice-auto-send" style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+              <input
+                id="voice-auto-send"
+                type="checkbox"
+                checked={autoSendVoice}
+                onChange={(e) => setAutoSendVoice(e.target.checked)}
+              />
+              Auto-send (no constraints)
+            </label>
+            <button
+              type="button"
+              onClick={toggleVoiceOutput}
+              title={voiceOutputEnabled ? "Mute voice output" : "Enable voice output"}
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border-subtle)",
+                color: voiceOutputEnabled ? "#38bdf8" : "var(--text-muted)",
+                borderRadius: 6,
+                padding: "2px 8px",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                fontSize: 12,
+              }}
+            >
+              {voiceOutputEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+              {voiceOutputEnabled ? "Speech On" : "Speech Off"}
+            </button>
+            <button
+              type="button"
+              onClick={() => speechCtrlRef.current?.stop()}
+              title="Stop speaking"
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border-subtle)",
+                color: "var(--text-muted)",
+                borderRadius: 6,
+                padding: "2px 8px",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                fontSize: 12,
+              }}
+            >
+              <Square size={11} /> Stop
+            </button>
+            {voiceState === "listening" && (
+              <span style={{ color: "#fb7185", fontWeight: 600 }}>● Listening…</span>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 10 }}>
+          <button
+            type="button"
+            onClick={handleMicToggle}
+            disabled={isGenerating}
+            title={voiceState === "listening" ? "Stop listening" : "Push to talk"}
+            style={{
+              padding: "0 12px",
+              borderRadius: 8,
+              border:
+                voiceState === "listening"
+                  ? "1px solid #f43f5e"
+                  : "1px solid var(--border-subtle)",
+              background:
+                voiceState === "listening" ? "rgba(244, 63, 94, 0.18)" : "var(--bg-canvas)",
+              color: voiceState === "listening" ? "#fda4af" : "var(--text-primary)",
+              cursor: isGenerating ? "not-allowed" : "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            {voiceState === "listening" ? <MicOff size={16} /> : <Mic size={16} />}
+          </button>
           <input
             id="chat-message"
             name="message"
             value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
+            onChange={(e) => {
+              setInputText(e.target.value);
+              lastVoiceMetaRef.current = null;
+            }}
             placeholder={
-              isGenerating
-                ? "Type your next message (wait for Genie to finish before sending)..."
-                : "Ask Genie what you'd like to eat..."
+              voiceState === "listening"
+                ? "Listening... speak now"
+                : isGenerating
+                  ? "Type your next message (wait for Genie to finish before sending)..."
+                  : "Ask Genie what you'd like to eat..."
             }
             style={{ flex: 1, padding: "11px 14px", fontSize: 14 }}
           />
@@ -840,7 +1148,7 @@ export default function HomePage() {
             disabled={isGenerating || !cart || cart.items.length === 0}
             onClick={() => {
               if (isGenerating) return;
-              void sendMessage({ text: "yes" });
+              sendWithMeta("yes", "button");
             }}
             style={{
               padding: "0 14px",
@@ -866,6 +1174,7 @@ export default function HomePage() {
           >
             <Send size={14} /> {isGenerating ? "Thinking..." : "Send"}
           </button>
+          </div>
         </form>
       </section>
 

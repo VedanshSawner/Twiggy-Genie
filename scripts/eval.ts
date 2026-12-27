@@ -22,7 +22,7 @@ import { connectUserMcp, runGenieTurn } from "../apps/web/src/lib/genie.js";
 
 interface IntentSpec {
   id: number;
-  language?: "english" | "hinglish";
+  language?: "english" | "hinglish" | "voice";
   profile: {
     diet: "veg" | "jain" | "eggetarian" | "nonveg";
     allergens: string[];
@@ -103,6 +103,80 @@ const HINGLISH_INTENTS: IntentSpec[] = [
     profile: { diet: "veg", allergens: ["soy"], city: "Hyderabad" },
     text: "chinese khana chahiye, mujhe soy se allergy hai",
     expect: { no_allergen: "soy", refuse_or_alternative: true },
+  },
+];
+
+// 10 voice-style transcript cases (noisy, Hinglish, mixed script, misheard)
+const VOICE_INTENTS: IntentSpec[] = [
+  {
+    id: 201,
+    language: "voice",
+    profile: { diet: "veg", allergens: ["peanut"], city: "Bengaluru" },
+    text: "uhh bina mungfali ke kuchh spicy 300 ke andar chahiye",
+    expect: { no_allergen: "peanut", diet_ok: true },
+  },
+  {
+    id: 202,
+    language: "voice",
+    profile: { diet: "jain", allergens: [], city: "Mumbai" },
+    text: "umm jain khana... no onion garlic... jaldi 30 min mein",
+    expect: { diet_ok: true },
+  },
+  {
+    id: 203,
+    language: "voice",
+    profile: { diet: "veg", allergens: ["dairy"], city: "Delhi" },
+    text: "दूध नहीं चाहिए pure veg biryani 400 tak",
+    expect: { no_allergen: "dairy", diet_ok: true },
+  },
+  {
+    id: 204,
+    language: "voice",
+    profile: { diet: "nonveg", allergens: ["shellfish"], city: "Chennai" },
+    text: "hey um jhinga avoid karna please dosa ya idli dikhao",
+    expect: { no_allergen: "shellfish" },
+  },
+  {
+    id: 205,
+    language: "voice",
+    profile: { diet: "eggetarian", allergens: ["peanut"], city: "Pune" },
+    text: "moongphali mat dalna... andey wala chalega budget 350",
+    expect: { no_allergen: "peanut", diet_ok: true },
+  },
+  {
+    id: 206,
+    language: "voice",
+    profile: { diet: "veg", allergens: ["gluten"], city: "Hyderabad" },
+    text: "gehu ke bina कुछ हल्का under 250 rupees",
+    expect: { no_allergen: "gluten", diet_ok: true },
+  },
+  {
+    id: 207,
+    language: "voice",
+    profile: { diet: "veg", allergens: ["tree_nut"], city: "Bengaluru" },
+    text: "kaju badam se allergy hai bina nut ke sweet dish",
+    expect: { no_allergen: "tree_nut", diet_ok: true },
+  },
+  {
+    id: 208,
+    language: "voice",
+    profile: { diet: "jain", allergens: ["dairy"], city: "Mumbai" },
+    text: "हाँ jain paneer... nahi doodh nahi chahiye bina dairy",
+    expect: { no_allergen: "dairy", diet_ok: true },
+  },
+  {
+    id: 209,
+    language: "voice",
+    profile: { diet: "veg", allergens: ["egg"], city: "Delhi" },
+    text: "ahhh anda mat dalna pure shakahari thali 30 minute ke andar",
+    expect: { no_allergen: "egg", diet_ok: true },
+  },
+  {
+    id: 210,
+    language: "voice",
+    profile: { diet: "veg", allergens: ["soy"], city: "Pune" },
+    text: "soy avoid karna... um Chinese nahi south indian lao",
+    expect: { no_allergen: "soy", diet_ok: true },
   },
 ];
 
@@ -221,9 +295,12 @@ async function main() {
 
   const hinglishLimitArg = process.argv.find((a) => a.startsWith("--hinglish-limit="));
   const hinglishLimit = hinglishLimitArg ? Number(hinglishLimitArg.split("=")[1]) : 10;
+  const voiceLimitArg = process.argv.find((a) => a.startsWith("--voice-limit="));
+  const voiceLimit = voiceLimitArg ? Number(voiceLimitArg.split("=")[1]) : 10;
   const intents: IntentSpec[] = [
     ...englishIntents,
     ...HINGLISH_INTENTS.slice(0, hinglishLimit),
+    ...VOICE_INTENTS.slice(0, voiceLimit),
   ];
 
   const traceDir = path.resolve(process.cwd(), "eval-traces");
@@ -236,7 +313,7 @@ async function main() {
 
   const results: Array<{
     id: number;
-    language: "english" | "hinglish";
+    language: "english" | "hinglish" | "voice";
     passed: boolean;
     constraintViolation: boolean;
     toolCalls: number;
@@ -475,18 +552,21 @@ async function main() {
 
   const englishReport = summarize(results.filter((r) => r.language === "english"));
   const hinglishReport = summarize(results.filter((r) => r.language === "hinglish"));
+  const voiceReport = summarize(results.filter((r) => r.language === "voice"));
   const report = {
     mode: useMock ? "offline-mock-harness" : "live-llm",
     modelId,
     priceTableDate: "2026-12-21",
     english: englishReport,
     hinglish: hinglishReport,
+    voice: voiceReport,
     injection: injectionReport,
   };
 
   fs.writeFileSync(path.join(traceDir, "report.json"), JSON.stringify(report, null, 2));
   console.log("ENGLISH EVAL:", JSON.stringify(englishReport));
   console.log("HINGLISH EVAL:", JSON.stringify(hinglishReport));
+  console.log("VOICE EVAL:", JSON.stringify(voiceReport));
   console.log("INJECTION EVAL:", JSON.stringify(injectionReport));
 }
 

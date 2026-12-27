@@ -53,6 +53,11 @@ Defined in [schema.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/pa
 - **Liberal Restriction Extraction (`apps/web/src/lib/genie.ts`)**: Unions English/Hinglish/Devanagari regex+lexicon matches with a raw-message-only LLM extractor. Restrictions can only ever be added or tightened (`stricterDiet`, `Math.min` on caps), never loosened; hallucinated numbers not literally in the message are discarded; new Hinglish constraints are acknowledged in the reply.
 - **Strict Confirmation Gate (`evaluateOrderingGateWithClassifier`)**: Keeps the English fast path and uses a raw-message-only LLM classifier (`confirm | edit | other`) for Hinglish/Devanagari. A message unlocks `place_order` **only** if the classifier returns `confirm` (confidence `>= 0.7`) AND `hasEditMarker` finds zero edit words (`par`, `lekin`, `magar`, `kam`, `zyada`, `badal`, `hata`, numbers, etc.), failing closed to `other` on error or timeout.
 
+### Voice Ordering (Speech In & Out + Spoken Safety Loop)
+- **Voice Input (`apps/web/src/lib/voice.ts`, `page.tsx`)**: Push-to-talk Web Speech API controller supporting `en-IN` and `hi-IN`. Handles `not-allowed`, `no-speech`, `audio-capture`, and `unsupported` errors with graceful fallback to typing. Transcripts populate the input box for editing; opt-in auto-send is blocked for low confidence (`< 0.75`), new constraints, or confirmation-like phrases.
+- **Voice Output (`toSpeakableSummary`, `createSpeechOutputController`)**: Streams completed sentences through `speechSynthesis` while stripping tool traces, raw JSON, URLs, HTML, and markdown, and speaking prices as `"rupees"`. Off by default, remembered in `localStorage`, and immediately cancelled when the user speaks or sends a message.
+- **Spoken Safety Loop (`evaluateOrderingGateWithClassifier`)**: When `voiceMeta.source === "voice"`, low/missing confidence or empty transcripts fail closed as `"other"`. Spoken confirmations require `readbackDelivered === true` (preview readback delivered in the previous turn), zero edit markers, and strict classifier `"confirm"`. Orders above ₹2,000 (`requiresReconfirmation`) reject spoken confirmation and require the on-screen Confirm button (`source === "button"`).
+
 ---
 
 ## 5. M1–M6 Audit

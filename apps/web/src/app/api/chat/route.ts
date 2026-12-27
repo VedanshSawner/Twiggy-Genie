@@ -5,6 +5,7 @@ import {
   runGenieStream,
   type AmbientContext,
   type OrderPreferencesSummary,
+  type VoiceGateMeta,
 } from "@/lib/genie";
 import type { Diet } from "@twiggy/core/safety";
 
@@ -16,6 +17,7 @@ export async function POST(req: Request) {
     messages: UIMessage[];
     token?: string;
     profileDiet?: Diet;
+    voiceMeta?: VoiceGateMeta;
   };
 
   let token = body.token;
@@ -99,6 +101,7 @@ export async function POST(req: Request) {
     profileDiet,
     orderPreferences,
     ambientContext,
+    voiceMeta: body.voiceMeta,
   });
 
   return result.toUIMessageStreamResponse({

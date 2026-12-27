@@ -11,6 +11,10 @@ import {
 } from "@twiggy/core/safety";
 import { z } from "zod";
 import {
+  buildConstraintReadback,
+  evaluateVoiceConfidence,
+} from "./voice";
+import {
   convertToModelMessages,
   generateText,
   stepCountIs,
@@ -471,13 +475,21 @@ export function evaluateOrderingGate(messages: UIMessage[]): OrderingGateState {
   };
 }
 
+export interface VoiceGateMeta {
+  source?: "typed" | "voice" | "button";
+  confidence?: number;
+  readbackDelivered?: boolean;
+}
+
 /**
  * Async ordering gate that keeps the English fast path and falls back to the
  * strict LLM confirmation classifier for Hinglish / Devanagari / other languages.
+ * Also enforces the spoken safety loop when `voiceMeta?.source === "voice"`.
  */
 export async function evaluateOrderingGateWithClassifier(
   messages: UIMessage[],
-  classifierModel: LanguageModel
+  classifierModel: LanguageModel,
+  voiceMeta?: VoiceGateMeta
 ): Promise<OrderingGateState> {
   if (messages.length === 0) {
     return { canPlaceOrder: false, reason: "No conversation history." };
@@ -493,6 +505,22 @@ export async function evaluateOrderingGateWithClassifier(
     .map((p) => p.text)
     .join(" ")
     .trim();
+
+  if (voiceMeta?.source === "voice") {
+    const conf = evaluateVoiceConfidence(voiceMeta.confidence, latestUserText);
+    if (!conf.ok) {
+      return {
+        canPlaceOrder: false,
+        reason: conf.reason ?? "Voice input treated as other due to low confidence.",
+      };
+    }
+    if (!voiceMeta.readbackDelivered) {
+      return {
+        canPlaceOrder: false,
+        reason: "Spoken confirmation requires a readback delivered in the previous turn.",
+      };
+    }
+  }
 
   if (!latestUserText || hasEditMarker(latestUserText)) {
     return {
@@ -597,6 +625,17 @@ export async function evaluateOrderingGateWithClassifier(
       }
     }
     confirmCount += priorConfirms;
+  }
+
+  if (latestPreview.requiresReconfirmation && voiceMeta?.source === "voice") {
+    return {
+      canPlaceOrder: false,
+      reason:
+        "Order total is above ₹2,000. Spoken confirmation is not allowed — please click the Confirm button.",
+      pendingConfirmationId: latestPreview.confirmationId,
+      pendingTotalPaise: latestPreview.totalPaise,
+      requiresReconfirmation: true,
+    };
   }
 
   if (latestPreview.requiresReconfirmation && confirmCount < 2) {
@@ -977,6 +1016,11 @@ export function buildGenieSystemPrompt(
     );
   }
 
+  const readback = buildConstraintReadback(constraints);
+  if (readback) {
+    lines.push(`Active constraint readback for voice/UI clarity: "${readback}"`);
+  }
+
   return lines.join("\n");
 }
 
@@ -1015,6 +1059,7 @@ export async function runGenieStream(params: {
   orderPreferences?: OrderPreferencesSummary | null;
   ambientContext?: AmbientContext | null;
   model?: LanguageModel;
+  voiceMeta?: VoiceGateMeta;
 }) {
   const userTexts = extractUserTexts(params.messages);
 
@@ -1024,7 +1069,11 @@ export async function runGenieStream(params: {
     params.profileDiet,
     model
   );
-  const gate = await evaluateOrderingGateWithClassifier(params.messages, model);
+  const gate = await evaluateOrderingGateWithClassifier(
+    params.messages,
+    model,
+    params.voiceMeta
+  );
 
   const mcpClient = await connectUserMcp(params.apiUrl, params.token);
   const mcpTools = await mcpClient.tools();
@@ -1067,6 +1116,7 @@ export async function runGenieTurn(params: {
   apiUrl: string;
   profileDiet?: Diet;
   model?: LanguageModel;
+  voiceMeta?: VoiceGateMeta;
 }) {
   const userTexts = extractUserTexts(params.messages);
 
@@ -1076,7 +1126,11 @@ export async function runGenieTurn(params: {
     params.profileDiet,
     model
   );
-  const gate = await evaluateOrderingGateWithClassifier(params.messages, model);
+  const gate = await evaluateOrderingGateWithClassifier(
+    params.messages,
+    model,
+    params.voiceMeta
+  );
 
   const mcpClient = await connectUserMcp(params.apiUrl, params.token);
   try {

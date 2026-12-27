@@ -117,6 +117,15 @@ Hidden tests and external MCP clients connect directly to `/mcp` with their own 
 
 ---
 
+## Voice
+
+Genie supports push-to-talk speech input and streaming speech output without weakening any guardrail ([voice.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/apps/web/src/lib/voice.ts), [page.tsx](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/apps/web/src/app/page.tsx), [genie.ts](file:///d:/IIITV%20ICD/Python%20workplace/twiggy-genie/apps/web/src/lib/genie.ts)):
+- **Browser support**: Uses the Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) for push-to-talk input in `en-IN` and `hi-IN`, and `window.speechSynthesis` for sentence-by-sentence streaming output. Unsupported browsers, permission denials, and `no-speech` errors show a fallback message and keep typing available. Voice output is **off by default** and persisted in `localStorage` (`tg_voice_output_enabled`) with Mute and Stop controls.
+- **Spoken safety loop**: Transcripts are untrusted user text and go through the exact same Hinglish extraction, injection defences, and ordering gate as typed text. Auto-send is opt-in and blocked whenever a transcript contains constraints, looks like a confirmation, or has low confidence (`< 0.75`). After `preview_order`, Genie displays and speaks a readback (restaurant, items, total in rupees, ETA). Spoken confirmation unlocks `place_order` **only** when the readback was delivered in the previous turn, confidence is `>= 0.75`, there are no edit markers, and the strict classifier returns `confirm`. Above ₹2,000, spoken confirmation is always blocked — only the on-screen Confirm button works.
+- **Testing note**: Tested with automated unit tests using mocked `SpeechRecognition` / `speechSynthesis` (`voice-stage1.test.ts`, `voice-stage2.test.ts`, `voice-stage3.test.ts`) and 10 voice-style transcript cases in `pnpm eval -- --mock-agent`. Live browser microphone/speaker hardware testing and live LLM voice evals were **not** run in this headless/quota-limited environment.
+
+---
+
 ## Eval Results (`pnpm eval`)
 
 - **Live LLM eval** (`pnpm exec tsx --env-file=.env scripts/eval.ts`, clean in-memory PGlite DB, real `/api/eval/token` + `/mcp` server, `gemini-3.5-flash-lite`, dated price table `2026-12-21`):
