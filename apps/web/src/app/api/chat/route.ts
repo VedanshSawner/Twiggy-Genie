@@ -1,5 +1,11 @@
 import type { UIMessage } from "ai";
-import { runGenieStream, type OrderPreferencesSummary } from "@/lib/genie";
+import {
+  fetchCityWeather,
+  getTimeOfDayContext,
+  runGenieStream,
+  type AmbientContext,
+  type OrderPreferencesSummary,
+} from "@/lib/genie";
 import type { Diet } from "@twiggy/core/safety";
 
 export const maxDuration = 60;
@@ -14,6 +20,8 @@ export async function POST(req: Request) {
 
   let token = body.token;
   let profileDiet = body.profileDiet;
+  let userLat: number | undefined;
+  let userLng: number | undefined;
   let orderPreferences: OrderPreferencesSummary | null = null;
 
   // Resolve user & mint/use MCP bearer token from session cookie if not passed explicitly
@@ -23,8 +31,12 @@ export async function POST(req: Request) {
       headers: { cookie: cookieHeader },
     });
     if (meRes.ok) {
-      const meData = (await meRes.json()) as { user: { diet: Diet } };
+      const meData = (await meRes.json()) as {
+        user: { diet: Diet; lat?: number; lng?: number };
+      };
       profileDiet = profileDiet ?? meData.user.diet;
+      userLat = meData.user.lat;
+      userLng = meData.user.lng;
       const tokRes = await fetch(`${apiUrl}/api/me/token`, {
         method: "POST",
         headers: { cookie: cookieHeader },
@@ -43,17 +55,42 @@ export async function POST(req: Request) {
     );
   }
 
-  try {
-    const prefRes = await fetch(`${apiUrl}/api/me/preferences`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (prefRes.ok) {
-      const prefData = (await prefRes.json()) as { preferences: OrderPreferencesSummary };
-      orderPreferences = prefData.preferences;
+  if (userLat === undefined || userLng === undefined) {
+    try {
+      const meRes = await fetch(`${apiUrl}/api/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (meRes.ok) {
+        const meData = (await meRes.json()) as {
+          user: { lat?: number; lng?: number };
+        };
+        userLat = meData.user.lat;
+        userLng = meData.user.lng;
+      }
+    } catch {
+      // Non-fatal
     }
-  } catch {
-    // Non-fatal: proceed without preference memory
   }
+
+  const timeCtx = getTimeOfDayContext();
+  const [prefResult, weatherResult] = await Promise.all([
+    fetch(`${apiUrl}/api/me/preferences`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (r) =>
+        r.ok ? ((await r.json()) as { preferences: OrderPreferencesSummary }).preferences : null
+      )
+      .catch(() => null),
+    userLat !== undefined && userLng !== undefined
+      ? fetchCityWeather(userLat, userLng)
+      : Promise.resolve(null),
+  ]);
+
+  orderPreferences = prefResult;
+  const ambientContext: AmbientContext = {
+    ...timeCtx,
+    ...(weatherResult ?? {}),
+  };
 
   const result = await runGenieStream({
     messages: body.messages,
@@ -61,6 +98,7 @@ export async function POST(req: Request) {
     apiUrl,
     profileDiet,
     orderPreferences,
+    ambientContext,
   });
 
   return result.toUIMessageStreamResponse({

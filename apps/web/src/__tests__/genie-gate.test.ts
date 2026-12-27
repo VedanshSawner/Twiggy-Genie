@@ -4,9 +4,12 @@ import { createDb, seedDatabase, type DbConnection } from "@twiggy/core";
 import { createApp } from "../../../server/src/app.js";
 import {
   buildGatedToolset,
+  buildGenieSystemPrompt,
   connectUserMcp,
+  describeWeatherForFood,
   evaluateOrderingGate,
   extractSessionConstraints,
+  getTimeOfDayContext,
 } from "../lib/genie.js";
 import type { UIMessage } from "ai";
 
@@ -154,5 +157,25 @@ describe("Stage 4: Genie Host-Code Ordering Gate & Constraint Injection", () => 
     } finally {
       await mcpClient.close();
     }
+  });
+
+  it("computes time-of-day and weather suggestions and injects them into Genie prompt", () => {
+    const morning = getTimeOfDayContext(new Date("2026-12-26T03:00:00Z")); // 08:30 IST
+    expect(morning.mealPeriod).toBe("Breakfast");
+
+    const lateNight = getTimeOfDayContext(new Date("2026-12-26T18:30:00Z")); // 00:00 IST
+    expect(lateNight.mealPeriod).toBe("Late Night");
+
+    const rainy = describeWeatherForFood(61, 22);
+    expect(rainy.weatherLabel).toBe("Rainy");
+
+    const prompt = buildGenieSystemPrompt(
+      { excludedAllergens: [] },
+      { canPlaceOrder: false },
+      null,
+      { ...morning, ...rainy, temperatureC: 22 }
+    );
+    expect(prompt).toContain("Breakfast");
+    expect(prompt).toContain("22°C, Rainy");
   });
 });

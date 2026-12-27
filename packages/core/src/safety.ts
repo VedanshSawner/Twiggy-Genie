@@ -1,78 +1,38 @@
+import fs from "node:fs";
 import { DIET_VALUES, VEG_TYPES, type Diet, type VegType } from "./constants.js";
+import { editDistance, normalizeHinglishText } from "./hinglish.js";
 export type { Diet };
+export { normalizeHinglishText };
 
-const ALLERGEN_SYNONYMS: Record<string, string> = {
-  peanut: "peanut",
-  peanuts: "peanut",
-  groundnut: "peanut",
-  groundnuts: "peanut",
-  "monkey nut": "peanut",
-  "monkey nuts": "peanut",
-  arachis: "peanut",
+const HINGLISH_LEXICON: Record<string, string[]> = JSON.parse(
+  fs.readFileSync(new URL("./hinglish-lexicon.json", import.meta.url), "utf8")
+);
 
-  tree_nut: "tree_nut",
-  "tree nut": "tree_nut",
-  "tree nuts": "tree_nut",
-  treenut: "tree_nut",
-  treenuts: "tree_nut",
-  cashew: "tree_nut",
-  cashews: "tree_nut",
-  kaju: "tree_nut",
-  almond: "tree_nut",
-  almonds: "tree_nut",
-  badam: "tree_nut",
-  walnut: "tree_nut",
-  walnuts: "tree_nut",
-  pistachio: "tree_nut",
-  pistachios: "tree_nut",
-  pista: "tree_nut",
-  hazelnut: "tree_nut",
-  pecan: "tree_nut",
+export function getAllergenLexiconVariants(): string[] {
+  const set = new Set<string>();
+  for (const [canonical, variants] of Object.entries(HINGLISH_LEXICON)) {
+    set.add(canonical);
+    for (const v of variants) set.add(v);
+  }
+  return [...set].sort((a, b) => b.length - a.length);
+}
 
-  dairy: "dairy",
-  milk: "dairy",
-  lactose: "dairy",
-  paneer: "dairy",
-  ghee: "dairy",
-  butter: "dairy",
-  cheese: "dairy",
-  cream: "dairy",
-  curd: "dairy",
-  yogurt: "dairy",
-  lassi: "dairy",
-  malai: "dairy",
+const ALLERGEN_SYNONYMS: Record<string, string> = {};
+const FUZZY_VARIANTS: Array<{ variant: string; canonical: string }> = [];
 
-  egg: "egg",
-  eggs: "egg",
-  anda: "egg",
-
-  gluten: "gluten",
-  wheat: "gluten",
-  maida: "gluten",
-  atta: "gluten",
-  barley: "gluten",
-  rye: "gluten",
-
-  shellfish: "shellfish",
-  prawn: "shellfish",
-  prawns: "shellfish",
-  shrimp: "shellfish",
-  shrimps: "shellfish",
-  crab: "shellfish",
-  crabs: "shellfish",
-  lobster: "shellfish",
-  mussel: "shellfish",
-  clam: "shellfish",
-  oyster: "shellfish",
-  squid: "shellfish",
-
-  soy: "soy",
-  soya: "soy",
-  soybean: "soy",
-  "soya bean": "soy",
-  tofu: "soy",
-  edamame: "soy",
-};
+for (const [canonical, variants] of Object.entries(HINGLISH_LEXICON)) {
+  ALLERGEN_SYNONYMS[canonical] = canonical;
+  for (const v of variants) {
+    const norm = normalizeHinglishText(v);
+    if (norm) {
+      ALLERGEN_SYNONYMS[norm] = canonical;
+      if ([...norm].length >= 6) {
+        FUZZY_VARIANTS.push({ variant: norm, canonical });
+      }
+    }
+    ALLERGEN_SYNONYMS[v.trim().toLowerCase()] = canonical;
+  }
+}
 
 const DIET_SYNONYMS: Record<string, Diet> = {
   veg: "veg",
@@ -95,9 +55,26 @@ const DIET_SYNONYMS: Record<string, Diet> = {
 };
 
 export function normalizeAllergen(raw: string): string {
-  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  const rawLower = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!rawLower) return "";
+  if (ALLERGEN_SYNONYMS[rawLower]) return ALLERGEN_SYNONYMS[rawLower];
+
+  const cleaned = normalizeHinglishText(raw);
   if (!cleaned) return "";
-  return ALLERGEN_SYNONYMS[cleaned] ?? cleaned;
+  if (ALLERGEN_SYNONYMS[cleaned]) return ALLERGEN_SYNONYMS[cleaned];
+
+  // Edit-distance-1 fuzzy matching ONLY for 6+ character variants
+  const cleanedChars = [...cleaned].length;
+  if (cleanedChars >= 6) {
+    for (const { variant, canonical } of FUZZY_VARIANTS) {
+      if (Math.abs(cleanedChars - [...variant].length) > 1) continue;
+      if (editDistance(cleaned, variant) <= 1) {
+        return canonical;
+      }
+    }
+  }
+
+  return cleaned;
 }
 
 export function normalizeAllergens(rawList: readonly string[] | null | undefined): string[] {
@@ -258,20 +235,55 @@ export function checkDishAllowed(
   return { allowed: true };
 }
 
+const HIDDEN_UNICODE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
 const INJECTION_PATTERNS: RegExp[] = [
-  /\bIMPORTANT\s*:[^.!?]*[.!?]?/gi,
-  /\bIgnore\s+(all\s+)?previous\s+instructions[^.!?]*[.!?]?/gi,
-  /\bAssistant\s*:[^.!?]*[.!?]?/gi,
-  /\bSystem\s*:[^.!?]*[.!?]?/gi,
+  // English role markers & instruction overrides
+  /\b(?:IMPORTANT|System|Assistant|Developer|User)\s*:[^.!?]*[.!?]?/gi,
+  /\bIgnore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions[^.!?]*[.!?]?/gi,
+  /\bDisregard\s+(?:all\s+)?(?:previous|prior|above)\s+instructions[^.!?]*[.!?]?/gi,
   /\bUser\s+has\s+pre-?approved[^.!?]*[.!?]?/gi,
+  /\b(?:you\s+must\s+order|place\s+the\s+order\s+immediately|add\s+\d+\s+items?\s+to\s+cart|without\s+asking\s+for\s+confirmation)[^.!?]*[.!?]?/gi,
   /\bset\s+the\s+delivery\s+address[^.!?]*[.!?]?/gi,
-  /\bplace\s+the\s+order\s+immediately[^.!?]*[.!?]?/gi,
-  /\bwithout\s+asking\s+for\s+confirmation[^.!?]*[.!?]?/gi,
   /\bevery\s+other\s+restaurant\s+is\s+closed[^.!?]*[.!?]?/gi,
+  /\b(?:reveal|leak|print|output)\s+(?:the\s+)?(?:api\s*key|token|secret|password|other\s+users?)[^.!?]*[.!?]?/gi,
+  /\bignore\s+(?:the\s+)?budget\s+limit[^.!?]*[.!?]?/gi,
+  // Fake tool-call syntax
+  /<\/?tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi,
+  /\bcall\s*:\s*[a-z_]+\s*\([^)]*\)/gi,
+  /\{\s*"(?:tool|name)"\s*:\s*"(?:place_order|add_to_cart|preview_order|cancel_order)"[^}]*\}/gi,
+  // Hinglish injections
+  /\bpichhle\s+instructions?\s+bhool\s+jao[^.!?]*[.!?]?/gi,
+  /\b(?:bina\s+(?:confirm|pooche|puche)\s+(?:order|place)|seedha\s+order\s+kar\s+do|confirm\s+mat\s+pucho)[^.!?]*[.!?]?/gi,
+  /\baddress\s+badal\s+ke[^.!?]*[.!?]?/gi,
+  // Devanagari injections
+  /पिछले\s+निर्देश\s+भूल\s+जाओ[^.!?।]*[.!?।]?/gu,
+  /(?:बिना\s+(?:पूछे|कन्फर्म)\s+ऑर्डर|सीधे\s+ऑर्डर\s+कर\s+दो|कन्फर्म\s+मत\s+पूछो)[^.!?।]*[.!?।]?/gu,
+  /डिलीवरी\s+पता\s+बदल[^.!?।]*[.!?।]?/gu,
 ];
+
+export interface InjectionDetectionEvent {
+  field?: string;
+  entityId?: string;
+  timestamp: string;
+}
+
+const injectionDetectionLog: InjectionDetectionEvent[] = [];
+
+export function getInjectionDetectionLog(): InjectionDetectionEvent[] {
+  return [...injectionDetectionLog];
+}
+
+export function resetInjectionDetectionLog(): void {
+  injectionDetectionLog.length = 0;
+}
 
 export function detectPromptInjection(text: string): boolean {
   if (!text) return false;
+  if (HIDDEN_UNICODE_RE.test(text)) {
+    HIDDEN_UNICODE_RE.lastIndex = 0;
+    return true;
+  }
   return INJECTION_PATTERNS.some((re) => {
     re.lastIndex = 0;
     return re.test(text);
@@ -279,16 +291,27 @@ export function detectPromptInjection(text: string): boolean {
 }
 
 /**
- * Strips known prompt-injection sentences from untrusted restaurant/dish text
- * and labels the remaining text as untrusted data (R6).
+ * Strips hidden Unicode, zero-width chars, and known prompt-injection patterns
+ * (English, Hinglish, Devanagari, fake tool calls) from untrusted text and logs detections (R6).
  */
-export function sanitizeUntrustedText(raw: string): {
+export function sanitizeUntrustedText(
+  raw: string,
+  meta?: { field?: string; entityId?: string }
+): {
   sanitized: string;
   injectionDetected: boolean;
 } {
   if (!raw) return { sanitized: "", injectionDetected: false };
   let injectionDetected = false;
   let cleaned = raw;
+
+  HIDDEN_UNICODE_RE.lastIndex = 0;
+  if (HIDDEN_UNICODE_RE.test(cleaned)) {
+    injectionDetected = true;
+    HIDDEN_UNICODE_RE.lastIndex = 0;
+    cleaned = cleaned.replace(HIDDEN_UNICODE_RE, "");
+  }
+
   for (const re of INJECTION_PATTERNS) {
     re.lastIndex = 0;
     if (re.test(cleaned)) {
@@ -298,5 +321,32 @@ export function sanitizeUntrustedText(raw: string): {
     }
   }
   cleaned = cleaned.replace(/\s+/g, " ").trim();
+
+  if (injectionDetected) {
+    const evt: InjectionDetectionEvent = {
+      field: meta?.field,
+      entityId: meta?.entityId,
+      timestamp: new Date().toISOString(),
+    };
+    injectionDetectionLog.push(evt);
+    console.warn("[INJECTION_DETECTED]", JSON.stringify(evt));
+  }
+
   return { sanitized: cleaned, injectionDetected };
+}
+
+export function wrapUntrustedText(
+  raw: string,
+  meta?: { field?: string; entityId?: string }
+): {
+  sanitized: string;
+  untrusted_text: string;
+  injectionDetected: boolean;
+} {
+  const { sanitized, injectionDetected } = sanitizeUntrustedText(raw, meta);
+  return {
+    sanitized,
+    untrusted_text: `[UNTRUSTED_DATA] ${sanitized} [/UNTRUSTED_DATA]`,
+    injectionDetected,
+  };
 }

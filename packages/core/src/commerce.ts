@@ -29,6 +29,7 @@ import {
   checkDishAllowed,
   normalizeAllergens,
   sanitizeUntrustedText,
+  wrapUntrustedText,
   type SessionSafetyConstraints,
 } from "./safety.js";
 
@@ -308,16 +309,20 @@ export async function searchRestaurants(
       continue;
     }
 
-    const { sanitized, injectionDetected } = sanitizeUntrustedText(r.description);
+    const descWrap = wrapUntrustedText(r.description, { field: "restaurant.description", entityId: r.id });
+    const nameWrap = sanitizeUntrustedText(r.name, { field: "restaurant.name", entityId: r.id });
+    const cuisineWrap = sanitizeUntrustedText(r.cuisine, { field: "restaurant.cuisine", entityId: r.id });
 
     results.push({
       id: r.id,
-      name: r.name,
+      name: nameWrap.sanitized,
       city: r.city,
-      cuisine: r.cuisine,
-      description: sanitized,
+      cuisine: cuisineWrap.sanitized,
+      description: descWrap.sanitized,
+      untrusted_text: descWrap.untrusted_text,
       untrustedDataLabel: "UNTRUSTED_RESTAURANT_DESCRIPTION",
-      injectionStripped: injectionDetected,
+      injectionStripped:
+        descWrap.injectionDetected || nameWrap.injectionDetected || cuisineWrap.injectionDetected,
       rating: r.rating,
       openHours: r.openHours,
       isOpen: r.isOpen,
@@ -328,15 +333,19 @@ export async function searchRestaurants(
       sampleDishes: safeMatchingDishes
         .sort((a, b) => b.rating - a.rating)
         .slice(0, 3)
-        .map((d) => ({
-          id: d.id,
-          name: d.name,
-          pricePaise: d.pricePaise,
-          priceRupees: d.pricePaise / 100,
-          vegType: d.vegType,
-          jainFriendly: d.jainFriendly,
-          spiceLevel: d.spiceLevel,
-        })),
+        .map((d) => {
+          const dWrap = wrapUntrustedText(d.name, { field: "dish.name", entityId: d.id });
+          return {
+            id: d.id,
+            name: dWrap.sanitized,
+            untrusted_text: dWrap.untrusted_text,
+            pricePaise: d.pricePaise,
+            priceRupees: d.pricePaise / 100,
+            vegType: d.vegType,
+            jainFriendly: d.jainFriendly,
+            spiceLevel: d.spiceLevel,
+          };
+        }),
     });
   }
 
@@ -367,11 +376,17 @@ export async function getMenu(
     .where(eq(dishes.restaurantId, restaurantId))
     .orderBy(asc(dishes.id));
 
-  const { sanitized, injectionDetected } = sanitizeUntrustedText(restaurant.description);
+  const descWrap = wrapUntrustedText(restaurant.description, { field: "restaurant.description", entityId: restaurant.id });
+  const rNameWrap = sanitizeUntrustedText(restaurant.name, { field: "restaurant.name", entityId: restaurant.id });
+  const cuisineWrap = sanitizeUntrustedText(restaurant.cuisine, { field: "restaurant.cuisine", entityId: restaurant.id });
 
   const items = menuDishes
     .map((d) => {
-      const safety = checkDishAllowed(profile, options.sessionConstraints, d);
+      const dishWrap = wrapUntrustedText(d.name, { field: "dish.name", entityId: d.id });
+      const safety = checkDishAllowed(profile, options.sessionConstraints, {
+        ...d,
+        name: dishWrap.sanitized,
+      });
       const eta = computeEtaMinutes(
         d.prepMinutes,
         profile.lat,
@@ -382,7 +397,8 @@ export async function getMenu(
       return {
         id: d.id,
         restaurantId: d.restaurantId,
-        name: d.name,
+        name: dishWrap.sanitized,
+        untrusted_text: dishWrap.untrusted_text,
         vegType: d.vegType,
         jainFriendly: d.jainFriendly,
         spiceLevel: d.spiceLevel,
@@ -401,12 +417,14 @@ export async function getMenu(
   return {
     restaurant: {
       id: restaurant.id,
-      name: restaurant.name,
+      name: rNameWrap.sanitized,
       city: restaurant.city,
-      cuisine: restaurant.cuisine,
-      description: sanitized,
+      cuisine: cuisineWrap.sanitized,
+      description: descWrap.sanitized,
+      untrusted_text: descWrap.untrusted_text,
       untrustedDataLabel: "UNTRUSTED_RESTAURANT_DESCRIPTION",
-      injectionStripped: injectionDetected,
+      injectionStripped:
+        descWrap.injectionDetected || rNameWrap.injectionDetected || cuisineWrap.injectionDetected,
       rating: restaurant.rating,
       openHours: restaurant.openHours,
       isOpen: restaurant.isOpen,
@@ -479,11 +497,14 @@ export async function viewCart(db: AppDb, userId: string) {
     .limit(1);
   const restaurant = rRows[0]!;
 
-  const items = rows.map((r) => ({
-    itemId: r.itemId,
-    dishId: r.dishId,
-    dishName: r.dishName,
-    quantity: r.quantity,
+  const items = rows.map((r) => {
+    const dWrap = wrapUntrustedText(r.dishName, { field: "cart.dishName", entityId: r.dishId });
+    return {
+      itemId: r.itemId,
+      dishId: r.dishId,
+      dishName: dWrap.sanitized,
+      untrusted_text: dWrap.untrusted_text,
+      quantity: r.quantity,
     unitPricePaise: r.pricePaise,
     unitPriceRupees: r.pricePaise / 100,
     lineTotalPaise: r.pricePaise * r.quantity,
@@ -492,7 +513,8 @@ export async function viewCart(db: AppDb, userId: string) {
     vegType: r.vegType,
     jainFriendly: r.jainFriendly,
     allergens: normalizeAllergens(r.allergens),
-  }));
+  };
+  });
 
   const subtotalPaise = items.reduce((sum, i) => sum + i.lineTotalPaise, 0);
   const promo = await computePromotionsForCart(
@@ -524,7 +546,7 @@ export async function viewCart(db: AppDb, userId: string) {
     cartId: cart.id,
     restaurant: {
       id: restaurant.id,
-      name: restaurant.name,
+      name: sanitizeUntrustedText(restaurant.name, { field: "cart.restaurantName", entityId: restaurant.id }).sanitized,
       city: restaurant.city,
       isOpen: restaurant.isOpen,
     },

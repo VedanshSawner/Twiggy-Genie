@@ -22,6 +22,7 @@ import {
   XCircle,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { sanitizeToolDisplayText, sanitizeToolTraceValue } from "@/lib/ui-sanitize";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"] as const;
@@ -698,7 +699,7 @@ export default function HomePage() {
                           color: isUser ? "#ffffff" : "var(--text-primary)",
                         }}
                       >
-                        {part.text}
+                        {isUser ? part.text : sanitizeToolDisplayText(part.text)}
                       </div>
                     );
                   }
@@ -749,7 +750,11 @@ export default function HomePage() {
                             fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
                           }}
                         >
-                          {JSON.stringify({ input: anyPart.input, output: anyPart.output }, null, 2)}
+                          {JSON.stringify(
+                            sanitizeToolTraceValue({ input: anyPart.input, output: anyPart.output }),
+                            null,
+                            2
+                          )}
                         </pre>
                       </details>
                     );

@@ -20,7 +20,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"require('fs').copyFileSync('src/hinglish-lexicon.json', 'dist/hinglish-lexicon.json')\"",
     "seed": "tsx src/db/seed.ts",
     "test": "vitest run"
   },
